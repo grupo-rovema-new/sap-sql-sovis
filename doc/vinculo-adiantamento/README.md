@@ -44,7 +44,11 @@ só ficam as checagens que nunca recusam uma atualização legítima.
 3. Confira que um ODPI sem `U_venda_futura` atualizado pelo BankPlus, pelo PIX do portal ou à mão
    (comentário) passa.
 4. Confira que um ODPI já vinculado, apropriado numa nota (INV9) ou devolvido, continua aceitando
-   atualizações (PIX, BankPlus, comentário).
+   atualizações (PIX, BankPlus, comentário). Atenção: a checagem "cancelado" roda mesmo sem linha de
+   histórico. Um ODPI **cancelado e vinculado** a contrato tem qualquer atualização de campo de
+   usuário recusada (erro 7), mesmo sem histórico. Confirme em HMG se algum processo (BankPlus, PIX,
+   rotina de estorno) atualiza UDF de adiantamento cancelado; se sim, a checagem precisa considerar o
+   valor anterior antes de ativar.
 
 ## Roteiro de homologação
 
