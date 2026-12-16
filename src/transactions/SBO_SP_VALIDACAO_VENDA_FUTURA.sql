@@ -447,7 +447,10 @@ END IF;
 -- deixou de exigir na retirada), mas a nota não: a entrega é paga pelos adiantamentos do contrato,
 -- e faturar sem eles entrega a mercadoria sem cobrança nenhuma - a nota de entrega também não pode
 -- ter boleto próprio (ver "Cobrança em entrega de venda futura").
--- Boleto = adiantamento (ODPI) do contrato não cancelado; pago ou não, basta existir. Documento de
+-- Boleto = adiantamento (ODPI) do contrato que vale: não cancelado e sem devolução (ORIN base 203)
+-- não cancelada; pago ou não, basta existir. ODPI devolvido e ainda vinculado ao contrato (caso do
+-- nº 6854 do contrato 658) não conta - é a mesma definição de "boleto que vale" do emitir-boletos
+-- e da troca no sap-rovema e da regra de inadimplência (SBO_SP_VALIDACAO_FINANCEIRA). Documento de
 -- cancelamento ('C') fica de fora, para a nota poder ser cancelada.
 IF :object_type = '13' AND :transaction_type = 'A' THEN
 	DECLARE contratoSemBoleto nvarchar(50) = '';
@@ -469,6 +472,15 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 			WHERE
 				IFNULL(TRIM(ADT."U_venda_futura"), '') = IFNULL(TRIM(NOTA."U_venda_futura"), '')
 				AND ADT."CANCELED" = 'N'
+				AND NOT EXISTS (
+					SELECT 1
+					FROM "RIN1" DEVL
+						INNER JOIN "ORIN" DEV ON DEV."DocEntry" = DEVL."DocEntry"
+					WHERE
+						DEVL."BaseEntry" = ADT."DocEntry"
+						AND DEVL."BaseType" = 203
+						AND DEV."CANCELED" = 'N'
+				)
 		);
 
 	IF IFNULL(contratoSemBoleto, '') <> '' THEN
