@@ -10,7 +10,13 @@
 --   desconto    = maior entre DiscPrcnt e (1 - U_preco_negociado / precoCond) x 100
 --                 (condicao que nao existe na comissao: so o DiscPrcnt)
 --   bloqueia se desconto > teto + 0,01, salvo U_lib_desconto apontando para @LIB_DESCONTO do
---   mesmo cliente, regra DESCONTO_ACIMA_COMISSAO, ATIVA/CONSUMIDA e teto liberado >= desconto.
+--   mesmo cliente, regra DESCONTO_ACIMA_COMISSAO, ATIVA/CONSUMIDA, teto liberado preenchido e
+--   >= desconto, e ligado a ESTE documento:
+--     - U_tipoDoc/U_docEntry deste documento (o sap-rovema liga logo depois de criar e consome); ou
+--     - ATIVA, sem U_docEntry, e nenhum outro documento do mesmo tipo com o mesmo Code (a janela
+--       entre o 'A' e a ligacao); ou
+--     - pedido: copiado (RDR1.BaseType 23) da cotacao ligada a liberacao.
+--   U_lib_desconto so e preenchido pelo sap-rovema: o campo e ignorado no JSON que chega ao portal.
 -- A referencia ao @LIB_DESCONTO nao tem janela de tempo: o PATCH do desonerado logo depois da
 -- criacao continua passando (o OTP cru em U_otp_liberacao venceria).
 -- Em 'U' so vale para documento com DocDate a partir da ativacao: documento antigo com desconto
@@ -72,7 +78,20 @@ IF :object_type = '17' AND (:transaction_type = 'A' OR (:transaction_type = 'U' 
 					AND lib."U_cardCode" = cab2."CardCode"
 					AND lib."U_regra" = 'DESCONTO_ACIMA_COMISSAO'
 					AND lib."U_status" IN ('ATIVA', 'CONSUMIDA')
-					AND (lib."U_tetoLiberado" IS NULL OR lib."U_tetoLiberado" + 0.01 >= d."Desconto")
+					AND lib."U_tetoLiberado" IS NOT NULL                                   -- nunca ilimitado
+					AND lib."U_tetoLiberado" + 0.01 >= d."Desconto"
+					AND (                                                                    -- uso unico, ligado ao documento
+						(lib."U_tipoDoc" = 'PEDIDO' AND lib."U_docEntry" = cab2."DocEntry")
+						OR (lib."U_tipoDoc" = 'PEDIDO' AND lib."U_docEntry" IS NULL AND lib."U_status" = 'ATIVA'
+							AND NOT EXISTS (                                                 -- ainda nao usada por outro documento
+								SELECT 1 FROM "ORDR" outro
+								WHERE outro."U_lib_desconto" = lib."Code" AND outro."DocEntry" <> cab2."DocEntry"
+							))
+						OR (lib."U_tipoDoc" = 'COTACAO' AND EXISTS (                       -- pedido copiado da cotacao liberada
+							SELECT 1 FROM "RDR1" base
+							WHERE base."DocEntry" = cab2."DocEntry" AND base."BaseType" = 23 AND base."BaseEntry" = lib."U_docEntry"
+						))
+					)
 			)
 	) x;
 
@@ -135,7 +154,16 @@ IF :object_type = '23' AND (:transaction_type = 'A' OR (:transaction_type = 'U' 
 					AND lib."U_cardCode" = cab2."CardCode"
 					AND lib."U_regra" = 'DESCONTO_ACIMA_COMISSAO'
 					AND lib."U_status" IN ('ATIVA', 'CONSUMIDA')
-					AND (lib."U_tetoLiberado" IS NULL OR lib."U_tetoLiberado" + 0.01 >= d."Desconto")
+					AND lib."U_tetoLiberado" IS NOT NULL                                   -- nunca ilimitado
+					AND lib."U_tetoLiberado" + 0.01 >= d."Desconto"
+					AND (                                                                    -- uso unico, ligado ao documento
+						(lib."U_tipoDoc" = 'COTACAO' AND lib."U_docEntry" = cab2."DocEntry")
+						OR (lib."U_tipoDoc" = 'COTACAO' AND lib."U_docEntry" IS NULL AND lib."U_status" = 'ATIVA'
+							AND NOT EXISTS (                                                 -- ainda nao usada por outro documento
+								SELECT 1 FROM "OQUT" outro
+								WHERE outro."U_lib_desconto" = lib."Code" AND outro."DocEntry" <> cab2."DocEntry"
+							))
+					)
 			)
 	) x;
 

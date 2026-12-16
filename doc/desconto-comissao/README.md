@@ -26,7 +26,11 @@ entrar depois do período em modo log no sap-service (`desconto.limite.modo=log`
 - Pedido dentro do teto passa; no teto exato passa; 0,02 p.p. acima é barrado com item, desconto e teto.
 - Desconto escondido no preço (`DiscPrcnt = 0` e `U_preco_negociado` baixo) é barrado.
 - Pedido acima do teto aprovado pelo portal (`U_lib_desconto` preenchido) passa, e o PATCH do
-  desonerado logo depois também.
+  desonerado logo depois também. O `@LIB_DESCONTO` fica com `U_tipoDoc`/`U_docEntry` do pedido,
+  status `CONSUMIDA` e `U_tetoLiberado` = maior desconto aprovado.
+- Outro pedido (ou cotação) do mesmo cliente com o mesmo `U_lib_desconto` digitado no cliente SAP é
+  barrado; desconto acima do teto liberado também.
+- Pedido copiado da cotação aprovada pelo portal passa.
 - Retirada de venda futura, bonificação e venda para filial-cliente não são afetadas.
 - Cotação → pedido feita no cliente SAP acima do teto é barrada.
 - Pedido antigo (DocDate antes da ativação) continua editável.
