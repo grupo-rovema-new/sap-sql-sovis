@@ -534,7 +534,9 @@ IF :object_type = '30' AND :transaction_type = 'A' THEN
 END IF;
 -- Apropriação de adiantamento acima do valor da entrega -----------------------------------------
 -- A apropriação (nota com INV9 que aponta para a entrega em "U_TX_DocEntryRef") é uma por entrega e
--- nunca passa do total da nota - a baixa com spread apropria a menos, nunca a mais. O
+-- só passa do total da nota pela sobra de centavos do adiantamento (sap-rovema
+-- venda-futura.sobra-tolerancia, até 0,10: o adiantamento inteiro é sacado e a diferença vira ganho de
+-- spread) - a baixa com spread apropria a menos, nunca a mais. O
 -- ConciliacaoVendaFuturaSchedule do sap-rovema apropriava uma vez para cada VFET da mesma nota,
 -- então reclassificação duplicada (duas instâncias rodando o schedule ao mesmo tempo) virava
 -- adiantamento do cliente consumido em dobro.
@@ -573,7 +575,7 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 			APROPRIACAO."U_TX_DocEntryRef" = :notaEntrega
 			AND APROPRIACAO."CANCELED" = 'N';
 
-		IF :totalApropriado > :totalEntrega + 0.01 THEN
+		IF :totalApropriado > :totalEntrega + 0.10 THEN
 			error := 7;
 			error_message := 'A entrega de venda futura já foi apropriada. Apropriado ' || :totalApropriado ||
 				' para nota de ' || :totalEntrega || '.';
