@@ -716,41 +716,41 @@ END IF;
 END if;
 
 --------------------------------------------------------------------------------------------------
--- Nota Fiscal de Saída: custo da linha divergente do custo de estoque (Usage 93) -----------------
--- Bloqueia a inclusão da nota de saída (OINV) quando o custo da linha (INV1."StockPrice") diverge
--- do custo médio do item no depósito (OITW."AvgPrice"), somente nas linhas com Usage = 93.
+-- Nota Fiscal de Saída: remessa para industrialização (Usage 93) tem que sair a preço de custo ------
+-- Bloqueia a inclusão da nota de saída (OINV) quando o preço unitário da linha (INV1."INMPrice", na
+-- unidade de estoque) diverge do custo gravado na própria linha (INV1."StockPrice").
+-- Antes comparava StockPrice com OITW."AvgPrice", que o SAP grava iguais, e nunca bloqueava.
 IF :object_type = '13' AND :transaction_type = 'A' THEN
 	IF EXISTS (
 		SELECT 1
 		FROM OINV D
 		INNER JOIN INV1 DL ON D."DocEntry" = DL."DocEntry"
 		INNER JOIN OITM ITEM ON DL."ItemCode" = ITEM."ItemCode" AND ITEM."InvntItem" = 'Y'
-		INNER JOIN OITW ESTOQUE ON ESTOQUE."ItemCode" = DL."ItemCode" AND ESTOQUE."WhsCode" = DL."WhsCode"
 		WHERE
 			D."DocEntry" = :list_of_cols_val_tab_del
 			AND D."CANCELED" = 'N'
 			AND DL."Usage" = 93
-			AND ROUND(DL."StockPrice", 4) <> ROUND(ESTOQUE."AvgPrice", 4)
+			AND ROUND(DL."INMPrice", 4) <> ROUND(DL."StockPrice", 4)
 	)
 	THEN
 		SELECT
 			DL."ItemCode",
-			ESTOQUE."AvgPrice"
+			DL."StockPrice"
 		INTO itemCode, v_expected_cost
 		FROM OINV D
 		INNER JOIN INV1 DL ON D."DocEntry" = DL."DocEntry"
-		INNER JOIN OITW ESTOQUE ON ESTOQUE."ItemCode" = DL."ItemCode" AND ESTOQUE."WhsCode" = DL."WhsCode"
+		INNER JOIN OITM ITEM ON DL."ItemCode" = ITEM."ItemCode" AND ITEM."InvntItem" = 'Y'
 		WHERE
 			D."DocEntry" = :list_of_cols_val_tab_del
 			AND D."CANCELED" = 'N'
 			AND DL."Usage" = 93
-			AND ROUND(DL."StockPrice", 4) <> ROUND(ESTOQUE."AvgPrice", 4)
+			AND ROUND(DL."INMPrice", 4) <> ROUND(DL."StockPrice", 4)
 		LIMIT 1;
 
 		error := 7;
 		error_message :=
-			'Custo diferente do estoque. Item: ' || :itemCode ||
-			' | Custo esperado: ' || TO_NVARCHAR(ROUND(:v_expected_cost, 4));
+			'Remessa para industrialização tem que sair a preço de custo. Item: ' || :itemCode ||
+			' | Preço de custo: ' || TO_NVARCHAR(ROUND(:v_expected_cost, 4));
 	END IF;
 END IF;
 
