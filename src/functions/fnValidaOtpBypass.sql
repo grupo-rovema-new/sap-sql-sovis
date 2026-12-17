@@ -5,7 +5,7 @@ CREATE OR REPLACE FUNCTION fnValidaOtpBypass(
 RETURNS liberado INT
 LANGUAGE SQLSCRIPT AS
 BEGIN
-    DECLARE v_secret          NVARCHAR(100);
+    DECLARE v_secret NVARCHAR(100);
     DECLARE v_janela_segundos BIGINT;
     DECLARE v_tamanho         INT;
     DECLARE v_janela          BIGINT;
@@ -20,7 +20,7 @@ BEGIN
     --   v_janela_segundos = trava.otp.window-seconds  (> 0)
     --   v_tamanho         = trava.otp.length          (4 a 16)
     -- Valor fora da faixa deixa a funcao fechada (liberado = 0).
-    v_secret          := 'COLOQUE_O_SEGREDO_AQUI';
+    v_secret := 'COLOQUE_O_SEGREDO_AQUI';
     v_janela_segundos := 300;
     v_tamanho         := 6;
 
