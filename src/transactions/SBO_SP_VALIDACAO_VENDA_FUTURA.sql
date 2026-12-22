@@ -534,7 +534,9 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 	DECLARE notaEntrega    int    = NULL;
 	DECLARE totalEntrega   number = 0;
 	DECLARE totalApropriado number = 0;
-	DECLARE entregaInvalida int = 0;
+	DECLARE totalDevolvido number = 0;
+	DECLARE devolucoesAmbiguas int = 0;
+	DECLARE entregaCancelada int = 0;
 
 	SELECT
 		MAX(ENTREGA."DocEntry"),
@@ -551,14 +553,33 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 		AND EXISTS (SELECT 1 FROM "INV9" WHERE "INV9"."DocEntry" = NOVA."DocEntry");
 
 	IF :notaEntrega IS NOT NULL THEN
-		SELECT COUNT(*) INTO entregaInvalida
+		SELECT COUNT(*) INTO entregaCancelada
 		FROM "OINV" ENTREGA
 		WHERE ENTREGA."DocEntry" = :notaEntrega
-		  AND (COALESCE(ENTREGA."CANCELED", '') <> 'N'
-		       OR EXISTS (SELECT 1 FROM "ORIN" DEV
-		                  INNER JOIN "RIN1" LINHA ON LINHA."DocEntry" = DEV."DocEntry"
-		                  WHERE DEV."CANCELED" = 'N' AND LINHA."BaseType" = 13
-		                    AND LINHA."BaseEntry" = :notaEntrega));
+		  AND COALESCE(ENTREGA."CANCELED", '') <> 'N';
+
+		-- DocTotal inclui impostos e frete. Quando uma ORIN cobre mais de uma nota (ou tem
+		-- linhas sem base), nao ha rateio seguro do total por entrega: recusa para analise.
+		SELECT COUNT(*) INTO devolucoesAmbiguas
+		FROM "ORIN" DEV
+		WHERE DEV."CANCELED" = 'N'
+		  AND (EXISTS (SELECT 1 FROM "RIN1" L WHERE L."DocEntry" = DEV."DocEntry"
+		               AND L."BaseType" = 13 AND L."BaseEntry" = :notaEntrega)
+		       OR EXISTS (SELECT 1 FROM "RIN21" R WHERE R."DocEntry" = DEV."DocEntry"
+		                  AND R."RefObjType" = 13 AND R."RefDocEntr" = :notaEntrega))
+		  AND (NOT EXISTS (SELECT 1 FROM "RIN1" L WHERE L."DocEntry" = DEV."DocEntry")
+		       OR EXISTS (SELECT 1 FROM "RIN1" L WHERE L."DocEntry" = DEV."DocEntry"
+		                  AND (COALESCE(L."BaseType", -1) <> 13 OR COALESCE(L."BaseEntry", -1) <> :notaEntrega))
+		       OR EXISTS (SELECT 1 FROM "RIN21" R WHERE R."DocEntry" = DEV."DocEntry"
+		                  AND R."RefObjType" = 13 AND R."RefDocEntr" <> :notaEntrega));
+
+		SELECT COALESCE(SUM(DEV."DocTotal"), 0) INTO totalDevolvido
+		FROM "ORIN" DEV
+		WHERE DEV."CANCELED" = 'N'
+		  AND (EXISTS (SELECT 1 FROM "RIN1" L WHERE L."DocEntry" = DEV."DocEntry"
+		               AND L."BaseType" = 13 AND L."BaseEntry" = :notaEntrega)
+		       OR EXISTS (SELECT 1 FROM "RIN21" R WHERE R."DocEntry" = DEV."DocEntry"
+		                  AND R."RefObjType" = 13 AND R."RefDocEntr" = :notaEntrega));
 
 		SELECT
 			COALESCE(SUM(APROP."DrawnSum"), 0)
@@ -571,13 +592,17 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 			APROPRIACAO."U_TX_DocEntryRef" = :notaEntrega
 			AND APROPRIACAO."CANCELED" = 'N';
 
-		IF :entregaInvalida > 0 THEN
+		IF :entregaCancelada > 0 THEN
 			error := 7;
-			error_message := 'Entrega de venda futura cancelada ou devolvida não pode ser apropriada.';
-		ELSEIF :totalApropriado > :totalEntrega + 0.01 THEN
+			error_message := 'Entrega de venda futura cancelada não pode ser apropriada.';
+		ELSEIF :devolucoesAmbiguas > 0 THEN
+			error := 7;
+			error_message := 'Devolução com múltiplas bases ou linhas sem base: confira antes de apropriar.';
+		ELSEIF (:totalEntrega - :totalDevolvido <= 0 AND :totalApropriado > 0)
+		    OR :totalApropriado > :totalEntrega - :totalDevolvido + 0.10 THEN
 			error := 7;
 			error_message := 'A entrega de venda futura já foi apropriada. Apropriado ' || :totalApropriado ||
-				' para nota de ' || :totalEntrega || '.';
+				' para saldo líquido de ' || (:totalEntrega - :totalDevolvido) || '.';
 		END IF;
 	END IF;
 END IF;
