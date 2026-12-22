@@ -534,6 +534,7 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 	DECLARE notaEntrega    int    = NULL;
 	DECLARE totalEntrega   number = 0;
 	DECLARE totalApropriado number = 0;
+	DECLARE entregaInvalida int = 0;
 
 	SELECT
 		MAX(ENTREGA."DocEntry"),
@@ -550,6 +551,15 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 		AND EXISTS (SELECT 1 FROM "INV9" WHERE "INV9"."DocEntry" = NOVA."DocEntry");
 
 	IF :notaEntrega IS NOT NULL THEN
+		SELECT COUNT(*) INTO entregaInvalida
+		FROM "OINV" ENTREGA
+		WHERE ENTREGA."DocEntry" = :notaEntrega
+		  AND (COALESCE(ENTREGA."CANCELED", '') <> 'N'
+		       OR EXISTS (SELECT 1 FROM "ORIN" DEV
+		                  INNER JOIN "RIN1" LINHA ON LINHA."DocEntry" = DEV."DocEntry"
+		                  WHERE DEV."CANCELED" = 'N' AND LINHA."BaseType" = 13
+		                    AND LINHA."BaseEntry" = :notaEntrega));
+
 		SELECT
 			COALESCE(SUM(APROP."DrawnSum"), 0)
 		INTO
@@ -561,7 +571,10 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 			APROPRIACAO."U_TX_DocEntryRef" = :notaEntrega
 			AND APROPRIACAO."CANCELED" = 'N';
 
-		IF :totalApropriado > :totalEntrega + 0.01 THEN
+		IF :entregaInvalida > 0 THEN
+			error := 7;
+			error_message := 'Entrega de venda futura cancelada ou devolvida não pode ser apropriada.';
+		ELSEIF :totalApropriado > :totalEntrega + 0.01 THEN
 			error := 7;
 			error_message := 'A entrega de venda futura já foi apropriada. Apropriado ' || :totalApropriado ||
 				' para nota de ' || :totalEntrega || '.';
