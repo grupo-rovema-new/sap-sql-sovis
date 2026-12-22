@@ -38,7 +38,7 @@ class Tn7ReturnsTest(unittest.TestCase):
         self.db.executemany("INSERT INTO ORIN VALUES (?, ?, ?)", [(1, "N", 40), (2, "N", 30)])
         self.db.executemany("INSERT INTO RIN1 VALUES (?, ?, ?)", [(1, 13, 1), (1, 13, 2), (2, 13, 1), (2, None, None)])
         self.assertEqual(2, self.value("devolucoesAmbiguas"))
-        self.assertIn("IF :devolucoesAmbiguas > 0 THEN", self.sql)
+        self.assertIn("ELSEIF :devolucoesAmbiguas > 0 THEN", self.sql)
 
 
 if __name__ == "__main__":

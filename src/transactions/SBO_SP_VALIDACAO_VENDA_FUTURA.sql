@@ -550,6 +550,7 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 	DECLARE totalApropriado number = 0;
 	DECLARE totalDevolvido number = 0;
 	DECLARE devolucoesAmbiguas int = 0;
+	DECLARE entregaCancelada int = 0;
 
 	SELECT
 		MAX(ENTREGA."DocEntry"),
@@ -566,6 +567,11 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 		AND EXISTS (SELECT 1 FROM "INV9" WHERE "INV9"."DocEntry" = NOVA."DocEntry");
 
 	IF :notaEntrega IS NOT NULL THEN
+		SELECT COUNT(*) INTO entregaCancelada
+		FROM "OINV" ENTREGA
+		WHERE ENTREGA."DocEntry" = :notaEntrega
+		  AND COALESCE(ENTREGA."CANCELED", '') <> 'N';
+
 		-- DocTotal inclui impostos e frete. Quando uma ORIN cobre mais de uma nota (ou tem
 		-- linhas sem base), nao ha rateio seguro do total por entrega: recusa para analise.
 		SELECT COUNT(*) INTO devolucoesAmbiguas
@@ -600,10 +606,14 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 			APROPRIACAO."U_TX_DocEntryRef" = :notaEntrega
 			AND APROPRIACAO."CANCELED" = 'N';
 
-		IF :devolucoesAmbiguas > 0 THEN
+		IF :entregaCancelada > 0 THEN
+			error := 7;
+			error_message := 'Entrega de venda futura cancelada não pode ser apropriada.';
+		ELSEIF :devolucoesAmbiguas > 0 THEN
 			error := 7;
 			error_message := 'Devolução com múltiplas bases ou linhas sem base: confira antes de apropriar.';
-		ELSEIF :totalApropriado > :totalEntrega - :totalDevolvido + 0.10 THEN
+		ELSEIF (:totalEntrega - :totalDevolvido <= 0 AND :totalApropriado > 0)
+		    OR :totalApropriado > :totalEntrega - :totalDevolvido + 0.10 THEN
 			error := 7;
 			error_message := 'A entrega de venda futura já foi apropriada. Apropriado ' || :totalApropriado ||
 				' para saldo líquido de ' || (:totalEntrega - :totalDevolvido) || '.';
