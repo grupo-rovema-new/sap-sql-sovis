@@ -25,7 +25,7 @@ class Tn7ReturnsTest(unittest.TestCase):
         self.db.executemany("INSERT INTO RIN1 VALUES (?, ?, ?)", [(1, 13, 1), (1, 13, 1), (2, 13, 1), (3, 13, 2)])
         self.assertEqual(40, self.value("totalDevolvido"))
         self.assertEqual(0, self.value("devolucoesAmbiguas"))
-        self.assertIn(":totalApropriado > :totalEntrega - :totalDevolvido + 0.10", self.sql)
+        self.assertIn(":totalApropriado > :totalEntrega - :totalDevolvido THEN", self.sql)
 
     def test_indirect_reference_without_base_is_not_ignored(self):
         self.db.execute("INSERT INTO ORIN VALUES (1, 'N', 30)")

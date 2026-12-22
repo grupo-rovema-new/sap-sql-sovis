@@ -534,9 +534,10 @@ IF :object_type = '30' AND :transaction_type = 'A' THEN
 END IF;
 -- Apropriação de adiantamento acima do valor da entrega -----------------------------------------
 -- A apropriação (nota com INV9 que aponta para a entrega em "U_TX_DocEntryRef") é uma por entrega e
--- só passa do total da nota pela sobra de centavos do adiantamento (sap-rovema
--- venda-futura.sobra-tolerancia, até 0,10: o adiantamento inteiro é sacado e a diferença vira ganho de
--- spread) - a baixa com spread apropria a menos, nunca a mais. O
+-- nunca passa do total da nota menos as devoluções, nem por centavos: o que sobra do adiantamento é
+-- crédito do cliente e fica no adiantamento dele, não vira ganho. A menos pode (baixa com spread, a
+-- diferença vai para perda), por isso só o excesso é barrado. Sem tolerância: o app saca exatamente o
+-- saldo líquido, e em produção nenhuma apropriação ativa passa dele (conferido em 2026-12-22). O
 -- ConciliacaoVendaFuturaSchedule do sap-rovema apropriava uma vez para cada VFET da mesma nota,
 -- então reclassificação duplicada (duas instâncias rodando o schedule ao mesmo tempo) virava
 -- adiantamento do cliente consumido em dobro.
@@ -612,8 +613,7 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 		ELSEIF :devolucoesAmbiguas > 0 THEN
 			error := 7;
 			error_message := 'Devolução com múltiplas bases ou linhas sem base: confira antes de apropriar.';
-		ELSEIF (:totalEntrega - :totalDevolvido <= 0 AND :totalApropriado > 0)
-		    OR :totalApropriado > :totalEntrega - :totalDevolvido + 0.10 THEN
+		ELSEIF :totalApropriado > 0 AND :totalApropriado > :totalEntrega - :totalDevolvido THEN
 			error := 7;
 			error_message := 'A entrega de venda futura já foi apropriada. Apropriado ' || :totalApropriado ||
 				' para saldo líquido de ' || (:totalEntrega - :totalDevolvido) || '.';

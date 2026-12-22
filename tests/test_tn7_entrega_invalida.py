@@ -9,7 +9,7 @@ class Tn7EligibilityTest(unittest.TestCase):
         sql = (Path(__file__).resolve().parents[1] / 'src/transactions/SBO_SP_VALIDACAO_VENDA_FUTURA.sql').read_text()
         block = sql.split('IF :notaEntrega IS NOT NULL THEN', 1)[1]
         cancel = re.search(r'(SELECT COUNT\(\*\)) INTO entregaCancelada\s+(FROM .+?);', block, re.S)
-        limit = re.search(r'ELSEIF (\(:totalEntrega - :totalDevolvido <= 0.*?\+ 0\.10) THEN', block, re.S)
+        limit = re.search(r'ELSEIF (:totalApropriado > 0 AND .*?) THEN', block, re.S)
         self.assertIsNotNone(cancel)
         self.assertIsNotNone(limit)
         self.cancel_query = cancel.group(1) + ' ' + cancel.group(2)
@@ -27,12 +27,19 @@ class Tn7EligibilityTest(unittest.TestCase):
     def test_full_return_refuses_even_one_cent(self):
         self.assertEqual(1, self.exceeds(100, 100, 0.01))
 
-    def test_partial_return_allows_remainder_and_tolerance(self):
+    def test_net_value_and_shortfall_are_allowed(self):
         self.assertEqual(0, self.exceeds(100, 40, 60))
-        self.assertEqual(0, self.exceeds(100, 40, 60.10))
+        self.assertEqual(0, self.exceeds(100, 0, 100))
+        self.assertEqual(0, self.exceeds(100, 40, 59.90))
 
-    def test_duplicate_above_net_and_tolerance_is_refused(self):
-        self.assertEqual(1, self.exceeds(100, 40, 60.11))
+    def test_surplus_is_refused_even_by_one_cent(self):
+        self.assertEqual(1, self.exceeds(100, 40, 60.01))
+        self.assertEqual(1, self.exceeds(100, 0, 100.10))
+        self.assertEqual(1, self.exceeds(100, 0, 200))
+
+    def test_returns_one_cent_above_invoice(self):
+        self.assertEqual(1, self.exceeds(100, 100.01, 0.01))
+        self.assertEqual(0, self.exceeds(100, 100.01, 0))
 
     def test_cancelled_invoice_is_refused(self):
         self.assertEqual(0, self.db.execute(self.cancel_query, {'notaEntrega': 1}).fetchone()[0])
