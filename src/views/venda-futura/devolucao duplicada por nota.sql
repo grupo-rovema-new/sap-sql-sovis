@@ -1,8 +1,9 @@
 -- Devolucao duplicada por nota - Venda Futura
 --
 -- Objetivo: achar as notas de entrega de venda futura que receberam MAIS DE UMA
--- devolucao (ORIN). Ja apareceu um caso de nota devolvida duas vezes; esta
--- consulta varre a base para saber se existem outros.
+-- devolucao (ORIN), ou UMA devolucao que gerou MAIS DE UM adiantamento. Ja apareceu um
+-- caso de nota devolvida duas vezes, e esta consulta varre a base para saber se existem
+-- outros.
 --
 -- Duas devolucoes da mesma nota NAO sao erro por si so: a nota pode ser devolvida em
 -- partes, e cada parte de uma entrega ja apropriada gera o seu proprio adiantamento de
@@ -14,7 +15,8 @@
 --   - UMA devolucao gerou mais de um adiantamento: o certo e um por devolucao.
 --
 -- Como ler o resultado:
---   "QtdDevolucoes"         > 1    -> a nota tem mais de uma devolucao (parcial e normal)
+--   "QtdDevolucoes"         > 1    -> a nota tem mais de uma devolucao (parcial e normal).
+--                                     Com 1, a nota so aparece por "MaxAdtPorDevolucao"
 --   "ExcedenteValor"        > 0,10 -> devolveu acima do valor da nota. Ate R$ 0,10 e
 --                                     arredondamento, a mesma tolerancia do sap-rovema
 --                                     (CentavosDevolucao)
@@ -37,7 +39,8 @@
 
 
 -- =====================================================================
--- 1) NOTAS DE VENDA FUTURA COM MAIS DE UMA DEVOLUCAO
+-- 1) NOTAS DE VENDA FUTURA COM MAIS DE UMA DEVOLUCAO, OU COM MAIS DE UM ADIANTAMENTO
+--    PARA A MESMA DEVOLUCAO
 -- =====================================================================
 
 WITH adt_dev AS (
@@ -131,7 +134,7 @@ nota_dev AS (
             '  |  ' ORDER BY d."DevData", d."DevDocNum")  AS "Devolucoes"
     FROM dev d
     GROUP BY d."NotaEntry"
-    HAVING COUNT(*) > 1
+    HAVING COUNT(*) > 1 OR MAX(d."QtdAdt") > 1
 )
 
 SELECT

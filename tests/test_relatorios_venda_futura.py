@@ -167,6 +167,13 @@ class DuplicatedReturnTest(ReportTest):
         self.credit(9, 2, 40)
         self.assertIn("mais de um adiantamento", self.diagnosis()[1])
 
+    def test_single_return_is_listed_only_with_two_credits(self):
+        self.give_back(2, [(1, 0, 4, 10)])
+        self.credit(8, 2, 40)
+        self.assertEqual({}, self.diagnosis())
+        self.credit(9, 2, 40)
+        self.assertIn("mais de um adiantamento", self.diagnosis()[1])
+
     def test_return_of_two_invoices_counts_only_the_part_of_each(self):
         self.invoice(4, [(10, 10)])
         self.give_back(2, [(1, 0, 10, 10), (4, 0, 10, 10)])
