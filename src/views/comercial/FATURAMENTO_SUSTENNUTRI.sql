@@ -107,6 +107,7 @@ INNER JOIN OCTG T7 ON
 	T0."GroupNum" = T7."GroupNum"
 LEFT JOIN RIN21 T5 ON
 	T0."DocNum" = T5."RefDocNum"
+	AND T5."RefObjType" = T0."ObjType"
 LEFT JOIN INV13 T6 ON
 	T1."DocEntry" = T6."DocEntry"
 	AND T1."LineNum" = T6."LineNum"
@@ -257,6 +258,7 @@ INNER JOIN OCTG T7 ON
 	T0."GroupNum" = T7."GroupNum"
 LEFT JOIN RIN21 T5 ON
 	T0."DocNum" = T5."RefDocNum"
+	AND T5."RefObjType" = T0."ObjType"
 LEFT JOIN INV13 T6 ON
 	T1."DocEntry" = T6."DocEntry"
 	AND T1."LineNum" = T6."LineNum"
@@ -405,6 +407,7 @@ INNER JOIN "OSLP" T4 ON
 	T0."SlpCode" = T4."SlpCode"
 LEFT JOIN RIN21 T5 ON
 	T0."DocNum" = T5."RefDocNum"
+	AND T5."RefObjType" = T0."ObjType"
 LEFT JOIN RDR13 T6 ON
 	T1."DocEntry" = T6."DocEntry"
 	AND T1."LineNum" = T6."LineNum"

@@ -23,8 +23,9 @@ SELECT
     ped."PeyMethod"                             AS "FormaPagCodigo",
     PM."Descript"                                AS "FormaPagDescricao",
     CASE
-        WHEN IFNULL(adto."TemPendente", 0) = 0 THEN 'Pago'
-        WHEN adto."TemVencido" = 1             THEN 'Vencido'
+        WHEN adto."Contrato" IS NULL THEN 'Nao Pago'
+        WHEN adto."TemPendente" = 0  THEN 'Pago'
+        WHEN adto."TemVencido" = 1   THEN 'Vencido'
         ELSE 'Nao Pago'
     END                                          AS "StatusPagamentoContrato",
     /* contrato com devolucao vinculada (ORIN do contrato, fora o estorno
@@ -44,36 +45,24 @@ LEFT JOIN ORDR ped ON ped."DocEntry" = acf."U_orderDocEntry"
 LEFT JOIN OCTG PC  ON PC."GroupNum"  = ped."GroupNum"
 LEFT JOIN OPYM PM  ON PM."PayMethCod" = ped."PeyMethod"
 LEFT JOIN (
-    /* Por contrato, verifica se existe adiantamento (ODPI) que NAO esta
-       genuinamente pago-e-retido. "Genuinamente pago" = fechado (C),
-       nao cancelado, E sem nenhuma devolucao vinculada (ORIN via RIN1
-       BaseType=203, apontando pro proprio ODPI) - devolucao de
-       adiantamento fecha o documento mas o dinheiro voltou, entao NAO
-       conta como pago (mesmo efeito pratico de um cancelamento).      */
+    /* So os adiantamentos validos: o cancelado e o devolvido (ORIN via RIN1
+       BaseType=203, apontando pro proprio ODPI) ficam fora da conta. Troca,
+       equalizacao e vinculo devolvem adiantamentos, e o devolvido nao pode
+       deixar pendente um contrato pago. Contrato sem nenhum adiantamento
+       valido sai como 'Nao Pago', igual a FATURAMENTO_SUSTENNUTRI.       */
     SELECT
         o."U_venda_futura" AS "Contrato",
-        MAX(CASE WHEN NOT (
-                o."DocStatus" = 'C'
-                AND NOT EXISTS (
-                      SELECT 1 FROM RIN1 rl
-                      INNER JOIN ORIN r2 ON r2."DocEntry" = rl."DocEntry"
-                      WHERE rl."BaseEntry" = o."DocEntry"
-                        AND rl."BaseType"  = 203
-                        AND r2."CANCELED"  = 'N'
-                )
-            ) THEN 1 ELSE 0 END)                AS "TemPendente",
-        MAX(CASE WHEN NOT (
-                o."DocStatus" = 'C'
-                AND NOT EXISTS (
-                      SELECT 1 FROM RIN1 rl
-                      INNER JOIN ORIN r2 ON r2."DocEntry" = rl."DocEntry"
-                      WHERE rl."BaseEntry" = o."DocEntry"
-                        AND rl."BaseType"  = 203
-                        AND r2."CANCELED"  = 'N'
-                )
-            ) AND o."DocDueDate" < CURRENT_DATE
+        MAX(CASE WHEN o."DocStatus" <> 'C' THEN 1 ELSE 0 END) AS "TemPendente",
+        MAX(CASE WHEN o."DocStatus" <> 'C' AND o."DocDueDate" < CURRENT_DATE
             THEN 1 ELSE 0 END)                  AS "TemVencido"
     FROM ODPI o
     WHERE o."CANCELED" = 'N'
+      AND NOT EXISTS (
+            SELECT 1 FROM RIN1 rl
+            INNER JOIN ORIN r2 ON r2."DocEntry" = rl."DocEntry"
+            WHERE rl."BaseEntry" = o."DocEntry"
+              AND rl."BaseType"  = 203
+              AND r2."CANCELED"  = 'N'
+      )
     GROUP BY o."U_venda_futura"
 ) adto ON adto."Contrato" = acf."DocEntry";
