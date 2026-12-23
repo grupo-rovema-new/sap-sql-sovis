@@ -311,6 +311,9 @@ FOR cur_row AS c_cursor1(v_isbn) DO
 	        -- Verifica se o campo "U_venda_futura" é diferente de NULL
 	        IF v_contract_docentry IS NOT NULL THEN
 	            -- Verifica se existe algum valor negativo na subtração do total de contrato menos as quantidades de cotação, pedido e nota para o mesmo ItemCode
+	            -- Cotação e pedido reservam só a quantidade em aberto da linha (OpenQty), como em saldo-itens-contrato.sql no sap-service:
+	            -- o que já virou pedido ou nota é contado lá, e por Quantity contava duas vezes. A cotação que está sendo adicionada
+	            -- ainda não teve baixa e vale inteira, por Quantity.
 	            IF EXISTS (
 	              WITH
 				    CONTRATO AS
@@ -322,20 +325,21 @@ FOR cur_row AS c_cursor1(v_isbn) DO
 				    ),
 				    COTACAO AS
 				    (
-				        SELECT LINHACOTACAO."ItemCode", SUM(LINHACOTACAO."Quantity") AS TOTAL_COTACAO
+				        SELECT LINHACOTACAO."ItemCode", SUM(CASE WHEN COTACAO."DocEntry" = :list_of_cols_val_tab_del AND :transaction_type = 'A'
+				                THEN LINHACOTACAO."Quantity" ELSE LINHACOTACAO."OpenQty" END) AS TOTAL_COTACAO
 				        FROM OQUT COTACAO
 				        INNER JOIN QUT1 LINHACOTACAO ON COTACAO."DocEntry" = LINHACOTACAO."DocEntry"
 				        INNER JOIN CONTRATO ON CONTRATO."DocEntry" = COTACAO."U_venda_futura" AND LINHACOTACAO."ItemCode" = CONTRATO."U_itemCode"
-				      	WHERE "DocStatus" = 'O'
+				      	WHERE COTACAO."DocStatus" = 'O' AND COTACAO."CANCELED" = 'N' AND LINHACOTACAO."LineStatus" = 'O'
 				        GROUP BY LINHACOTACAO."ItemCode"
 				    ),
 				    PEDIDO AS
 				    (
-				        SELECT LINHAPEDIDO."ItemCode", SUM(LINHAPEDIDO."Quantity") AS TOTAL_PEDIDO
+				        SELECT LINHAPEDIDO."ItemCode", SUM(LINHAPEDIDO."OpenQty") AS TOTAL_PEDIDO
 				        FROM ORDR PEDIDO
 				        INNER JOIN RDR1 LINHAPEDIDO ON PEDIDO."DocEntry" = LINHAPEDIDO."DocEntry"
 				        INNER JOIN CONTRATO ON CONTRATO."DocEntry" = PEDIDO."U_venda_futura" AND LINHAPEDIDO."ItemCode" = CONTRATO."U_itemCode"
-				        WHERE "DocStatus" = 'O'
+				        WHERE PEDIDO."DocStatus" = 'O' AND PEDIDO."CANCELED" = 'N' AND LINHAPEDIDO."LineStatus" = 'O'
 				        GROUP BY LINHAPEDIDO."ItemCode"
 				    ),
 				    NOTA AS
