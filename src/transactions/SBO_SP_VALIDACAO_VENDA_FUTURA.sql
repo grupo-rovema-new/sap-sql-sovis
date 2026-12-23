@@ -541,7 +541,8 @@ END IF;
 -- nunca passa do total da nota menos as devoluções, nem por centavos: o que sobra do adiantamento é
 -- crédito do cliente e fica no adiantamento dele, não vira ganho. A menos pode (baixa com spread, a
 -- diferença vai para perda), por isso só o excesso é barrado. Sem tolerância: o app saca exatamente o
--- saldo líquido, e em produção nenhuma apropriação ativa passa dele (conferido em 2026-12-22). O
+-- saldo líquido. Em produção, 39 entregas já têm apropriação ativa acima dele, a maioria devolvida por
+-- inteiro (conferido em 2026-12-23): elas ficam como estão, só uma nova apropriação é recusada. O
 -- ConciliacaoVendaFuturaSchedule do sap-rovema apropriava uma vez para cada VFET da mesma nota,
 -- então reclassificação duplicada (duas instâncias rodando o schedule ao mesmo tempo) virava
 -- adiantamento do cliente consumido em dobro.
