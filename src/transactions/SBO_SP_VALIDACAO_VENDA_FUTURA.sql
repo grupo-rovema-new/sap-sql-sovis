@@ -420,6 +420,47 @@ IF :object_type = '13' AND :transaction_type IN ('A') THEN
 	END IF;
 END IF;
 
+-- Adiantamento abatido na própria nota de entrega ---------------------------------------------
+-- A entrega de venda futura sai sem pagamento: o adiantamento é usado depois, na nota de apropriação
+-- (INV9 na nota que aponta para a entrega em "U_TX_DocEntryRef", sempre com "U_entrega_vf" = '0').
+-- Entrega que abate o adiantamento nela mesma (INV9 na própria nota) nasce fechada no SAP: não gera
+-- apropriação e o Service Layer recusa a devolução dela pelo portal.
+-- Casos reais, todos lançados no cliente SAP: contratos 318, 353, 656, 693, 727 e 745.
+--
+-- Vale para qualquer adiantamento, não só o marcado com o contrato: no 353 (NF 70021) o adiantamento
+-- não tinha "U_venda_futura". Exceção: o PIX pago do próprio pedido faturado, que a
+-- SBO_SP_VALIDACAO_FINANCEIRA obriga a abater - sem ela as duas regras barrariam a nota.
+-- Só na inclusão: o abatimento não muda depois, e na atualização travaria as notas que já existem.
+-- Documento de cancelamento ('C') fica de fora, para essas notas poderem ser canceladas.
+IF :object_type = '13' AND :transaction_type = 'A' THEN
+	DECLARE entregaComAdiantamento int = 0;
+
+	SELECT COUNT(*) INTO entregaComAdiantamento
+	FROM
+		"OINV" NOTA
+		INNER JOIN "INV9" APROP ON APROP."DocEntry" = NOTA."DocEntry"
+		LEFT JOIN "ODPI" ADT    ON ADT."DocEntry"   = APROP."BaseAbs"
+	WHERE
+		NOTA."DocEntry" = :list_of_cols_val_tab_del
+		AND NOTA."CANCELED" = 'N'
+		AND IFNULL(TRIM(NOTA."U_venda_futura"), '') <> ''
+		AND IFNULL(NOTA."U_entrega_vf", '0') = '1'                                  -- é a nota de entrega/retirada
+		AND NOT EXISTS (
+			SELECT 1
+			FROM "INV1" LINHA
+			WHERE
+				LINHA."DocEntry" = NOTA."DocEntry"
+				AND LINHA."BaseType" = 17
+				AND ADT."U_TX_DocTypeRef" = 17                                      -- PIX do pedido desta nota
+				AND LINHA."BaseEntry" = ADT."U_TX_DocEntryRef"
+		);
+
+	IF :entregaComAdiantamento > 0 THEN
+		error := 7;
+		error_message := 'Nota de entrega da venda futura não pode abater o adiantamento; use a apropriação.';
+	END IF;
+END IF;
+
 -- Cobrança em entrega de venda futura ---------------------------------------------------------
 -- A cobrança da venda futura já foi emitida nos boletos dos adiantamentos do contrato. A nota de
 -- entrega da retirada não pode sair com forma de pagamento ligada a carteira do BankPlus, senão
