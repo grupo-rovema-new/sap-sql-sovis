@@ -24,7 +24,6 @@ src/views/contabil/VW_Adiantamento_Cliente.sql | producao diferente: valor da de
 src/views/util/FATURAQTDE.sql | nao comparado: contagem falha dos dois lados
 src/views/util/movestoque.sql | nao comparado: coluna Cancelado varia a cada leitura
 src/views/sovis/VA/ASSFORMAPAGTOCLIENTE_VA.sql | nao comparado: so a quantidade de linhas foi comparada
-src/views/diretoria/frete.sql | nao comparado: ja falha em producao: depende de objeto inexistente
 src/views/financeiro/scoreSap.sql | nao comparado: depende de outro schema
 src/views/financeiro/ValidacaoParceiroNegocioSutenutri.sql | nao comparado: depende de outro schema
 src/views/sovis/endereco/endereco.sql | nao comparado: depende de funcao
