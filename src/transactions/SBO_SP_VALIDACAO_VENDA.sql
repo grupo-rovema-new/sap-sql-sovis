@@ -25,7 +25,7 @@ DECLARE toleranciaResiduo number;
 -- Frete (ExpnsCode 1): U_frete_negociado positivo, senao LineTotal, como no servico.
 -- TotalExpns ja inclui frete: substituimos sua parcela bruta pelo valor negociado.
 -- As despesas sao agregadas antes do join para nao multiplica-las pelo numero de itens.
--- Encontrado = DocTotal. Nao subtrair novamente impostos de RDR4/INV4, inclusive tipo 10.
+-- Encontrado = DocTotal (na nota, mais o adiantamento usado). Nao subtrair novamente impostos de RDR4/INV4, inclusive tipo 10.
 -- Cotacao 176603: produtos 27330,71 + frete 3960,00 = 31290,71;
 -- DocTotal 31290,73, diferenca 0,02 dentro da tolerancia 0,132.
 -- Mantidos os filtros de filial, utilizacao, cliente-filial e calculo pendente.
@@ -105,6 +105,8 @@ IF :object_type = '17' AND :transaction_type IN ('A','U') THEN
 END IF;
 
 -- Nota fiscal de saida
+-- Encontrado = DocTotal + DpmAmnt: o adiantamento usado na nota (PIX pago, por exemplo) abate o DocTotal, que
+-- chega a zero. Sem somar de volta, toda nota paga por adiantamento seria recusada.
 IF :object_type = '13' AND :transaction_type IN ('A','U') THEN
 
     SELECT
@@ -123,7 +125,7 @@ IF :object_type = '13' AND :transaction_type IN ('A','U') THEN
             ),
             2
         ),
-        ROUND(MAX(cab."DocTotal"), 2),
+        ROUND(MAX(cab."DocTotal" + COALESCE(cab."DpmAmnt", 0)), 2),
         "Tolerancia_Arredondamento_Desonerado"(
             SUM(COALESCE(linha."Quantity", 0)), COUNT(1))
     INTO

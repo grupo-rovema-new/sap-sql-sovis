@@ -1,0 +1,82 @@
+import re
+import sqlite3
+import unittest
+from pathlib import Path
+
+NOTA = 10
+
+
+class NegotiatedValueTest(unittest.TestCase):
+    """Runs the negotiated value query of SBO_SP_VALIDACAO_VENDA for invoice 10."""
+
+    def setUp(self):
+        root = Path(__file__).resolve().parents[1] / 'src'
+        sql = (root / 'transactions/SBO_SP_VALIDACAO_VENDA.sql').read_text()
+        block = re.search(r"IF :object_type = '13' AND :transaction_type IN \('A','U'\) THEN\s+(SELECT.+?)\n    INTO\n"
+                          r".+?(\n    FROM \"OINV\".+?);\s+IF valorNegociado IS NOT NULL\s+AND ABS\(ROUND\(valorNegociado, 2\)"
+                          r" - ROUND\(totalDocumento, 2\)\) > :toleranciaResiduo\s+THEN\s+error := 88;", sql, re.S)
+        self.assertIsNotNone(block)
+        self.query = ''.join(block.groups())
+        function = (root / 'functions/teolerancia_arredondamento_desonerado.sql').read_text()
+        body = re.search(r'tolerancia := (.+?);', function, re.S).group(1)
+        base, per_unit, per_line = (float(n) for n in re.findall(r'\d+\.\d+', body))
+        self.db = sqlite3.connect(':memory:')
+        self.addCleanup(self.db.close)
+        self.db.create_function('Tolerancia_Arredondamento_Desonerado', 2,
+                                lambda quantity, lines: base + per_unit * (quantity or 0) + per_line * lines)
+        self.db.executescript('''
+            CREATE TABLE OINV (DocEntry INTEGER, DocTotal REAL, DpmAmnt REAL, TotalExpns REAL, BPLId INTEGER,
+                CardCode TEXT, U_pedido_update TEXT);
+            CREATE TABLE INV1 (DocEntry INTEGER, Quantity REAL, U_preco_negociado REAL, LineTotal REAL, Usage INTEGER);
+            CREATE TABLE INV3 (DocEntry INTEGER, ExpnsCode INTEGER, LineTotal REAL, U_frete_negociado REAL);
+            CREATE TABLE OUSG (ID INTEGER, FreeChrgBP TEXT);
+            CREATE TABLE OBPL (DflCust TEXT, Disabled TEXT);
+            INSERT INTO OUSG VALUES (9, 'N');
+        ''')
+
+    def refused(self, total, draw, *lines, freight=0, pending='0'):
+        """lines: (quantity, negotiated price)."""
+        self.db.executescript('DELETE FROM OINV; DELETE FROM INV1; DELETE FROM INV3;')
+        self.db.execute("INSERT INTO OINV VALUES (?, ?, ?, ?, 2, 'C1', ?)", (NOTA, total, draw, freight, pending))
+        # LineTotal carries the exempted ICMS, so it is not the negotiated value
+        self.db.executemany('INSERT INTO INV1 VALUES (?, ?, ?, ?, 9)',
+                            [(NOTA, q, price, q * price * 1.2) for q, price in lines])
+        if freight:
+            self.db.execute('INSERT INTO INV3 VALUES (?, 1, ?, ?)', (NOTA, freight, freight))
+        expected, found, tolerance = self.db.execute(self.query, {'list_of_cols_val_tab_del': NOTA}).fetchone()
+        return expected is not None and abs(round(expected, 2) - round(found, 2)) > tolerance
+
+    def test_invoice_fully_paid_by_the_advance(self):
+        self.assertFalse(self.refused(0, 2890.54, (20, 144.527)))
+
+    def test_with_freight(self):
+        self.assertFalse(self.refused(0, 3790.02, (26, 123.65444), freight=575))
+
+    def test_several_lines(self):
+        self.assertFalse(self.refused(0, 1300, (10, 50), (4, 200), freight=0))
+
+    def test_partial_draw(self):
+        self.assertFalse(self.refused(400, 600, (10, 100)))
+
+    def test_without_advance(self):
+        self.assertFalse(self.refused(1000, 0, (10, 100)))
+        self.assertFalse(self.refused(1000, None, (10, 100)))
+
+    def test_real_divergence_is_still_refused(self):
+        self.assertTrue(self.refused(990, 0, (10, 100)))
+        self.assertTrue(self.refused(0, 990, (10, 100)))
+        self.assertTrue(self.refused(1000, 100, (10, 100)))
+
+    def test_tolerance_is_the_same_with_and_without_advance(self):
+        # 10 units, 1 line: 0.05 + 0.001 + 0.02 = 0.071
+        for total, draw in ((1000.07, 0), (0, 1000.07)):
+            self.assertFalse(self.refused(total, draw, (10, 100)))
+        for total, draw in ((1000.08, 0), (0, 1000.08)):
+            self.assertTrue(self.refused(total, draw, (10, 100)))
+
+    def test_pending_calculation_is_still_skipped(self):
+        self.assertFalse(self.refused(0, 0, (10, 100), pending='1'))
+
+
+if __name__ == '__main__':
+    unittest.main()
