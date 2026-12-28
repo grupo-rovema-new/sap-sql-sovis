@@ -16,7 +16,7 @@ BEGIN
 
 DECLARE qtdPixPendente int;
 DECLARE pixDocNum int;
-DECLARE pixSaldo decimal(19,6);
+DECLARE pixExigido decimal(19,6);
 
 IF :object_type IN ('17') AND :transaction_type IN ('A','U') THEN
 
@@ -111,11 +111,15 @@ END IF;
 -- O PIX gerado pelo pedido (sap-service, PixController.gerarChavePixByValor) vira um
 -- adiantamento ODPI com U_TX_DocTypeRef = 17 e U_TX_DocEntryRef = DocEntry do pedido.
 -- Se esse adiantamento esta pago (DocStatus 'C'), sem devolucao e com saldo, a nota que vem
--- do pedido (direto ou pela entrega) tem que abater em INV9 o saldo inteiro dele.
+-- do pedido (direto ou pela entrega) tem que abater em INV9 o menor valor entre o saldo e o total da nota.
+-- Com mais de um PIX no pedido vale a soma dos saldos. Nota menor que o saldo usa so o total dela, e o resto fica
+-- para a proxima; usar mais que o total da nota tambem e recusado.
+-- Conta: a pagar = DocTotal, ja sem o abatido. Tem que ser zero o menor entre a sobra dos PIX e o a pagar.
 -- Saldo = DocTotal do adiantamento - DrawnSum das outras notas nao canceladas (INV9) + DrawnSum das
 -- devolucoes nao canceladas dessas notas (RIN9), que devolvem o valor ao adiantamento. E a conta do proprio
 -- SAP (ODPI.DpmAppl) e tem que ser a mesma do sap-rovema (carregamento-pix-pago.sql), que monta o abatimento.
--- Caso real: adiantamento 5150 (ODPI 11928), R$ 6.757,73 livres no SAP e tidos como usados aqui.
+-- Caso real: adiantamento 5150 (ODPI 11928), R$ 6.757,73 livres no SAP e tidos como usados aqui. O pedido dele
+-- (138180) so tem R$ 3.790,02 a faturar: exigir o saldo inteiro deixava o pedido sem nota possivel.
 -- Devolucao = ORIN nao cancelada com base no adiantamento (devolucao-adiantamento.sql).
 IF :object_type = '13' AND :transaction_type = 'A' THEN
 
@@ -138,8 +142,13 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 
     pixPendente =
         SELECT
-            A."DocNum",
-            A."Saldo"
+            P."DocNum",
+            P."Usado" + P."Falta" AS "Exigido"
+        FROM (
+        SELECT
+            COALESCE(MIN(CASE WHEN ABS(A."Saldo" - A."NestaNota") > 0.01 THEN A."DocNum" END), MIN(A."DocNum")) AS "DocNum",
+            SUM(A."NestaNota") AS "Usado",
+            LEAST(SUM(A."Saldo" - A."NestaNota"), MAX(A."APagar")) AS "Falta"
         FROM (
             SELECT
                 DPI."DocNum",
@@ -162,7 +171,12 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
                     FROM INV9 AP
                     WHERE AP."BaseAbs" = DPI."DocEntry"
                         AND AP."DocEntry" = :list_of_cols_val_tab_del
-                ), 0) AS "NestaNota"
+                ), 0) AS "NestaNota",
+                (
+                    SELECT NF."DocTotal"
+                    FROM OINV NF
+                    WHERE NF."DocEntry" = :list_of_cols_val_tab_del
+                ) AS "APagar"
             FROM ODPI DPI
             INNER JOIN :pedidosDaNota P
                 ON DPI."U_TX_DocEntryRef" = P."Pedido"
@@ -179,21 +193,22 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
                 )
         ) A
         WHERE A."Saldo" > 0.01
-            AND ABS(A."Saldo" - A."NestaNota") > 0.01;
+        ) P
+        WHERE ABS(P."Falta") > 0.01;
 
     SELECT COUNT(1) INTO qtdPixPendente FROM :pixPendente;
 
     IF :qtdPixPendente > 0 THEN
 
-        SELECT TOP 1 "DocNum", "Saldo"
-        INTO pixDocNum, pixSaldo
-        FROM :pixPendente
-        ORDER BY "DocNum";
+        SELECT "DocNum", "Exigido"
+        INTO pixDocNum, pixExigido
+        FROM :pixPendente;
 
         error := 7;
         error_message :=
             'Pedido com PIX pago: a nota tem que usar o adiantamento ' || TO_NVARCHAR(:pixDocNum) ||
-            ' no valor total do saldo (R$ ' || REPLACE(TO_NVARCHAR(CAST(ROUND(:pixSaldo, 2) AS DECIMAL(19,2))), '.', ',') || ').';
+            ', no total de R$ ' || REPLACE(TO_NVARCHAR(CAST(ROUND(:pixExigido, 2) AS DECIMAL(19,2))), '.', ',') ||
+            ' (o menor entre o saldo dos PIX do pedido e o total da nota).';
 
     END IF;
 
