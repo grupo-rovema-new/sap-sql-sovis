@@ -178,6 +178,34 @@ IF :object_type = '13' AND :transaction_type IN ('A','U') THEN
 
 END IF;
 
+-- Nota de pedido que ainda espera o calculo do ICMS desonerado
+-- O pedido nasce com U_pedido_update = '1' e o job do sap-rovema (SalesOrderCalculaDesoneradoSchedule,
+-- a cada 15 s) sobe o preco e volta para '0'. Nota feita antes disso sai com o preco sem o desonerado, e a
+-- conferencia acima nao pega: a nota copia o '1' do pedido. 19 contratos de venda futura sairam assim.
+-- Filiais: as mesmas do job (imposto.icms.desonerado.filiais). Nas outras o pedido fica em '1' para sempre,
+-- entao sem esse filtro elas nao faturariam mais.
+-- So na criacao: nota antiga com pedido parado em '1' continua podendo ser alterada.
+IF :object_type = '13' AND :transaction_type = 'A' THEN
+
+    IF EXISTS (
+        SELECT 1
+        FROM "OINV" cab
+        INNER JOIN "INV1" linha ON linha."DocEntry" = cab."DocEntry"
+        INNER JOIN "ORDR" pedido ON pedido."DocEntry" = linha."BaseEntry"
+        WHERE cab."DocEntry" = :list_of_cols_val_tab_del
+            AND cab."CANCELED" = 'N'
+            AND linha."BaseType" = 17
+            AND pedido."BPLId" IN (2, 4, 11, 17, 18)
+            AND pedido."U_pedido_update" = '1'
+    )
+    THEN
+        error := 89;
+        error_message :=
+            'O pedido ainda está calculando o ICMS desonerado; aguarde alguns segundos e tente de novo.';
+    END IF;
+
+END IF;
+
 -- Devolucao de saida na sequencia 1 (Cancelado, modelo 0, sem NF-e)
 -- Essa sequencia e so para devolucao de adiantamento: todas as linhas tem que ter base no
 -- adiantamento (RIN1."BaseType" = 203, ODPI). O sap-service usa ela em
