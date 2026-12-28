@@ -20,6 +20,7 @@ jobs:
         DATABASENAME: ${{secrets.DATABASENAME}}
         INSTANCENUMBER: ${{secrets.INSTANCENUMBER}}
         CURRENTSCHEMA: ${{secrets.CURRENTSCHEMA}}
+        TRAVA_OTP_SECRET: ${{secrets.TRAVA_OTP_SECRET_HOMOLOGACAO}}
     steps:
       - uses: actions/checkout@v3.5.2
       - name: dependencias
