@@ -132,9 +132,14 @@ class PaidPixBalanceTest(unittest.TestCase):
         self.draw(NOTA, 100, advance=PIX + 50)
         self.assertEqual([], self.pending())
 
-    def test_message_keeps_the_text_the_backend_reads(self):
-        # CarregamentoService.ADIANTAMENTO_DA_TRAVA: "usar o adiantamento (number)"
-        self.assertIn("usar o adiantamento ' || TO_NVARCHAR(:pixDocNum) ||", self.sql)
+    def test_message_keeps_the_exact_contract_for_the_backend_pix_retry(self):
+        expected = (
+            "error := 7; error_message := "
+            "'Pedido com PIX pago: a nota tem que usar o adiantamento ' || TO_NVARCHAR(:pixDocNum) || "
+            "', no total de R$ ' || REPLACE(TO_NVARCHAR(CAST(ROUND(:pixExigido, 2) AS DECIMAL(19,2))), '.', ',') || "
+            "' (o menor entre o saldo dos PIX do pedido e o total da nota).';"
+        )
+        self.assertIn(expected, ' '.join(self.sql.split()))
 
 
 if __name__ == '__main__':
