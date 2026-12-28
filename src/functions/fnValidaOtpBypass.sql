@@ -12,7 +12,7 @@ BEGIN
     DECLARE v_otp0   NVARCHAR(6);
     DECLARE v_otp1   NVARCHAR(6);
 
-    v_secret := 'COLOQUE_O_SEGREDO_AQUI';
+    v_secret := '${TRAVA_OTP_SECRET}';
 
     liberado := 0;
 
