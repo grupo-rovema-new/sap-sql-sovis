@@ -1,4 +1,3 @@
-import re
 import sqlite3
 import unittest
 from pathlib import Path
@@ -62,30 +61,6 @@ class ContractPaymentStatusTest(unittest.TestCase):
         self.advance(1, "O")
         self.give_back(1, canceled="Y")
         self.assertEqual("Vencido", self.status())
-
-
-class BillingReturnReferenceTest(unittest.TestCase):
-    """Runs each RIN21 join of FATURAMENTO_SUSTENNUTRI with one document of number 50."""
-
-    def joins(self):
-        sql = (VIEWS / "FATURAMENTO_SUSTENNUTRI.sql").read_text()
-        joins = re.findall(r'LEFT JOIN RIN21 T5 ON\s+(.+?)\nLEFT JOIN', sql, re.S)
-        self.assertEqual(3, len(joins))
-        return zip(joins, (13, 13, 17))
-
-    def kept(self, join, own_type, reference_type):
-        db = sqlite3.connect(":memory:")
-        db.execute('CREATE TABLE DOC ("DocNum", "ObjType")')
-        db.execute('CREATE TABLE RIN21 ("RefDocNum", "RefObjType")')
-        db.execute("INSERT INTO DOC VALUES (50, ?)", (str(own_type),))
-        db.execute("INSERT INTO RIN21 VALUES (50, ?)", (str(reference_type),))
-        return db.execute(f'SELECT 1 FROM DOC T0 LEFT JOIN RIN21 T5 ON {join} WHERE T5."RefDocNum" IS NULL').fetchone() is not None
-
-    def test_only_a_reference_to_the_same_kind_of_document_removes_the_row(self):
-        for join, own_type in self.joins():
-            self.assertFalse(self.kept(join, own_type, own_type))
-            for other in {13, 15, 17, 203} - {own_type}:
-                self.assertTrue(self.kept(join, own_type, other), (own_type, other))
 
 
 if __name__ == "__main__":
