@@ -112,8 +112,10 @@ END IF;
 -- adiantamento ODPI com U_TX_DocTypeRef = 17 e U_TX_DocEntryRef = DocEntry do pedido.
 -- Se esse adiantamento esta pago (DocStatus 'C'), sem devolucao e com saldo, a nota que vem
 -- do pedido (direto ou pela entrega) tem que abater em INV9 o saldo inteiro dele.
--- Saldo = DocTotal do adiantamento - DrawnSum das outras notas nao canceladas, mesma conta do
--- sap-service (DownPayment.adiantamentoDisponivel / adiantamento-apropriado.sql).
+-- Saldo = DocTotal do adiantamento - DrawnSum das outras notas nao canceladas (INV9) + DrawnSum das
+-- devolucoes nao canceladas dessas notas (RIN9), que devolvem o valor ao adiantamento. E a conta do proprio
+-- SAP (ODPI.DpmAppl) e tem que ser a mesma do sap-rovema (carregamento-pix-pago.sql), que monta o abatimento.
+-- Caso real: adiantamento 5150 (ODPI 11928), R$ 6.757,73 livres no SAP e tidos como usados aqui.
 -- Devolucao = ORIN nao cancelada com base no adiantamento (devolucao-adiantamento.sql).
 IF :object_type = '13' AND :transaction_type = 'A' THEN
 
@@ -148,6 +150,12 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
                     WHERE AP."BaseAbs" = DPI."DocEntry"
                         AND OUTRA."CANCELED" = 'N'
                         AND OUTRA."DocEntry" <> :list_of_cols_val_tab_del
+                ), 0) + COALESCE((
+                    SELECT SUM(DVA."DrawnSum")
+                    FROM RIN9 DVA
+                    INNER JOIN ORIN DVN ON DVN."DocEntry" = DVA."DocEntry"
+                    WHERE DVA."BaseAbs" = DPI."DocEntry"
+                        AND DVN."CANCELED" = 'N'
                 ), 0) AS "Saldo",
                 COALESCE((
                     SELECT SUM(AP."DrawnSum")
