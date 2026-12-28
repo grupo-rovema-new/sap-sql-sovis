@@ -457,7 +457,7 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 
 	IF :entregaComAdiantamento > 0 THEN
 		error := 7;
-		error_message := 'Nota de entrega da venda futura não pode abater o adiantamento; use a apropriação.';
+		error_message := 'Adiantamento não pode ser usado diretamente pelos documentos';
 	END IF;
 END IF;
 

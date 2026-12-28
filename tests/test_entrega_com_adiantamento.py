@@ -59,10 +59,10 @@ class DeliveryDrawingAdvanceTest(unittest.TestCase):
     def test_cancellation_document_is_allowed(self):
         self.assertFalse(self.refused(canceled='C'))
 
-    def test_only_on_add_and_message_fits_the_parameter(self):
+    def test_only_on_add_with_the_agreed_message(self):
         self.assertIn("IF :object_type = '13' AND :transaction_type = 'A' THEN", self.block)
         message = re.search(r"error_message := '([^']+)';", self.block).group(1)
-        self.assertLessEqual(len(message), 200)
+        self.assertEqual('Adiantamento não pode ser usado diretamente pelos documentos', message)
 
 
 if __name__ == '__main__':
