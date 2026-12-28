@@ -127,6 +127,58 @@ IF :object_type = '14' AND :transaction_type = 'A' THEN
 END IF;
 
 
+-- Cancelamento de devolução de venda futura ---------------------------------------------------
+-- Devolução de contrato não se cancela, nem no cliente SAP nem pelo Service Layer: devolução errada
+-- se desfaz com uma nova nota de saída. Vale para a devolução com o contrato no cabeçalho e para a que
+-- só chega a ele pela nota devolvida, por linha (RIN1) ou por referência (RIN21, devolução avulsa).
+-- O SAP cancela criando outra ORIN com "CANCELED" = 'C' e linhas com base na original (BaseType 14):
+-- é ela que chega aqui na inclusão. O evento 'C', quando vem, traz a própria devolução.
+IF :object_type = '14' AND :transaction_type IN ('A','C') THEN
+	DECLARE devolucaoVfCancelada int = 0;
+
+	SELECT COUNT(*) INTO devolucaoVfCancelada
+	FROM "ORIN" DEV
+	WHERE
+		(
+			(:transaction_type = 'C' AND DEV."DocEntry" = :list_of_cols_val_tab_del)
+			OR (:transaction_type = 'A' AND DEV."DocEntry" IN (
+				SELECT CL."BaseEntry"
+				FROM "RIN1" CL
+					INNER JOIN "ORIN" CANC ON CANC."DocEntry" = CL."DocEntry"
+				WHERE
+					CANC."DocEntry" = :list_of_cols_val_tab_del
+					AND CANC."CANCELED" = 'C'
+					AND CL."BaseType" = 14
+			))
+		)
+		AND (
+			IFNULL(DEV."U_venda_futura", 0) > 0
+			OR EXISTS (
+				SELECT 1
+				FROM "RIN1" DL
+					INNER JOIN "OINV" NF ON NF."DocEntry" = DL."BaseEntry"
+				WHERE
+					DL."DocEntry" = DEV."DocEntry"
+					AND DL."BaseType" = 13
+					AND (IFNULL(NF."U_venda_futura", 0) > 0 OR IFNULL(NF."U_entrega_vf", '0') = '1')
+			)
+			OR EXISTS (
+				SELECT 1
+				FROM "RIN21" REF
+					INNER JOIN "OINV" NF ON NF."DocEntry" = REF."RefDocEntr"
+				WHERE
+					REF."DocEntry" = DEV."DocEntry"
+					AND REF."RefObjType" = 13
+					AND (IFNULL(NF."U_venda_futura", 0) > 0 OR IFNULL(NF."U_entrega_vf", '0') = '1')
+			)
+		);
+
+	IF :devolucaoVfCancelada > 0 THEN
+		error := 7;
+		error_message := 'Devolução não pode ser cancelada; para desfazer, emita uma nova nota de saída.';
+	END IF;
+END IF;
+
 -- Frete da nota de entrega de venda futura ----------------------------------------------------
 -- O frete é rateado sobre o SALDO do contrato, não sobre o contrato inteiro:
 --
