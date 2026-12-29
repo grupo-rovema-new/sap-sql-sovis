@@ -6,24 +6,34 @@ from pathlib import Path
 NOTA = 10
 
 
+SRC = Path(__file__).resolve().parents[1] / 'src'
+RULE = re.compile(r"IF :object_type = '13' AND :transaction_type = 'A'( AND IFNULL\(:error, 0\) = 0)? THEN\s+(SELECT[^;]+?)\n    INTO\n"
+                  r"[^;]+?(\n    FROM \"OINV\"[^;]+?);\s+IF valorNegociado IS NOT NULL\s+AND ABS\(ROUND\(valorNegociado, 2\)"
+                  r" - ROUND\(totalDocumento, 2\)\) > :toleranciaResiduo\s+THEN\s+error := 88;", re.S)
+
+
+def tolerance():
+    function = (SRC / 'functions/teolerancia_arredondamento_desonerado.sql').read_text()
+    body = re.search(r'tolerancia := (.+?);', function, re.S).group(1)
+    base, per_unit, per_line = (float(n) for n in re.findall(r'\d+\.\d+', body))
+    return lambda quantity, lines: base + per_unit * (quantity or 0) + per_line * lines
+
+
+def breaks_the_rule(db, query):
+    expected, found, allowed = db.execute(query, {'list_of_cols_val_tab_del': NOTA}).fetchone()
+    return expected is not None and abs(round(expected, 2) - round(found, 2)) > allowed
+
+
 class NegotiatedValueTest(unittest.TestCase):
-    """Runs the negotiated value query of SBO_SP_VALIDACAO_VENDA for invoice 10."""
+    """Runs the negotiated value query of SBO_SP_VALIDACAO_FINANCEIRA for invoice 10."""
 
     def setUp(self):
-        root = Path(__file__).resolve().parents[1] / 'src'
-        sql = (root / 'transactions/SBO_SP_VALIDACAO_VENDA.sql').read_text()
-        block = re.search(r"IF :object_type = '13' AND :transaction_type = 'A' THEN\s+(SELECT.+?)\n    INTO\n"
-                          r".+?(\n    FROM \"OINV\".+?);\s+IF valorNegociado IS NOT NULL\s+AND ABS\(ROUND\(valorNegociado, 2\)"
-                          r" - ROUND\(totalDocumento, 2\)\) > :toleranciaResiduo\s+THEN\s+error := 88;", sql, re.S)
+        block = RULE.search((SRC / 'transactions/SBO_SP_VALIDACAO_FINANCEIRA.sql').read_text())
         self.assertIsNotNone(block)
-        self.query = ''.join(block.groups())
-        function = (root / 'functions/teolerancia_arredondamento_desonerado.sql').read_text()
-        body = re.search(r'tolerancia := (.+?);', function, re.S).group(1)
-        base, per_unit, per_line = (float(n) for n in re.findall(r'\d+\.\d+', body))
+        self.query = block.group(2) + block.group(3)
         self.db = sqlite3.connect(':memory:')
         self.addCleanup(self.db.close)
-        self.db.create_function('Tolerancia_Arredondamento_Desonerado', 2,
-                                lambda quantity, lines: base + per_unit * (quantity or 0) + per_line * lines)
+        self.db.create_function('Tolerancia_Arredondamento_Desonerado', 2, tolerance())
         self.db.executescript('''
             CREATE TABLE OINV (DocEntry INTEGER, DocTotal REAL, DpmAmnt REAL, TotalExpns REAL, BPLId INTEGER,
                 CardCode TEXT, U_pedido_update TEXT, CANCELED TEXT);
@@ -43,8 +53,7 @@ class NegotiatedValueTest(unittest.TestCase):
                             [(NOTA, q, price, q * price * 1.2) for q, price in lines])
         if freight:
             self.db.execute('INSERT INTO INV3 VALUES (?, 1, ?, ?)', (NOTA, freight, freight))
-        expected, found, tolerance = self.db.execute(self.query, {'list_of_cols_val_tab_del': NOTA}).fetchone()
-        return expected is not None and abs(round(expected, 2) - round(found, 2)) > tolerance
+        return breaks_the_rule(self.db, self.query)
 
     def test_invoice_fully_paid_by_the_advance(self):
         self.assertFalse(self.refused(0, 2890.54, (20, 144.527)))
@@ -80,6 +89,16 @@ class NegotiatedValueTest(unittest.TestCase):
 
     def test_pending_calculation_is_still_skipped(self):
         self.assertFalse(self.refused(0, 0, (10, 100), pending='1'))
+
+    def test_same_formula_as_the_order_rule(self):
+        """The order rule stays in SBO_SP_VALIDACAO_VENDA: only the tables, the advance and the cancellation filter differ."""
+        order = re.search(r"IF :object_type = '17' AND :transaction_type IN \('A','U'\) THEN\s+(SELECT[^;]+?)\n    INTO\n[^;]+?"
+                          r"(\n    FROM \"ORDR\"[^;]+?);", (SRC / 'transactions/SBO_SP_VALIDACAO_VENDA.sql').read_text(), re.S)
+        invoice = self.query.replace('cab."DocTotal" + COALESCE(cab."DpmAmnt", 0)', 'cab."DocTotal"')
+        invoice = invoice.replace("""      AND cab."CANCELED" <> 'C'\n""", '')
+        for table, other in (('OINV', 'ORDR'), ('INV1', 'RDR1'), ('INV3', 'RDR3')):
+            invoice = invoice.replace(table, other)
+        self.assertEqual(order.group(1) + order.group(2), invoice)
 
 
 if __name__ == '__main__':
