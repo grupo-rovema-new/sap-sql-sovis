@@ -13,7 +13,6 @@ src/views/venda-futura/divergencia de faturamento por entrega.sql | consulta avu
 # Producao tem uma versao mais nova, feita direto no SAP: publicar o arquivo perderia essa versao
 src/views/util/OBSSAIDA.sql | producao diferente: texto fiscal da nota
 src/views/util/OBSENTREGA.sql | producao diferente: texto fiscal da entrega
-src/views/sovis/Fatura.sql | producao diferente: contratos no lugar das entregas
 src/views/sovis/tipopedido.sql | producao diferente: tipos ativos
 src/views/financeiro/CR_TITULOSDESDOBRADO.sql | producao diferente: coluna Tipo
 src/views/financeiro/NFS_NUMITENSNOTA.sql | producao diferente: coluna Tipo e contratos
