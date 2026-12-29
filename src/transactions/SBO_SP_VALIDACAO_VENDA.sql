@@ -107,7 +107,10 @@ END IF;
 -- Nota fiscal de saida
 -- Encontrado = DocTotal + DpmAmnt: o adiantamento usado na nota (PIX pago, por exemplo) abate o DocTotal, que
 -- chega a zero. Sem somar de volta, toda nota paga por adiantamento seria recusada.
-IF :object_type = '13' AND :transaction_type IN ('A','U') THEN
+-- So na inclusao e nunca no documento de cancelamento ('C'): ha nota antiga fora da regra, e ela tem que continuar
+-- podendo ser alterada e cancelada.
+-- No encadeamento do repositorio a SBO_SP_TransactionNotification_Rovema, chamada depois, zera este erro da nota.
+IF :object_type = '13' AND :transaction_type = 'A' THEN
 
     SELECT
         ROUND(
@@ -150,6 +153,7 @@ IF :object_type = '13' AND :transaction_type IN ('A','U') THEN
         GROUP BY d."DocEntry"
     ) frete ON frete."DocEntry" = cab."DocEntry"
     WHERE cab."DocEntry" = :list_of_cols_val_tab_del
+      AND cab."CANCELED" <> 'C'
       AND cab."BPLId" IN (2, 4, 11, 17, 18)
       AND COALESCE(usg."FreeChrgBP", 'N') = 'N'
       AND NOT EXISTS (
@@ -180,42 +184,11 @@ IF :object_type = '13' AND :transaction_type IN ('A','U') THEN
 
 END IF;
 
--- Nota de pedido que ainda espera o calculo do ICMS desonerado
--- O pedido nasce com U_pedido_update = '1' e o job do sap-rovema (SalesOrderCalculaDesoneradoSchedule,
--- a cada 15 s) sobe o preco e volta para '0'. Nota feita antes disso sai com o preco sem o desonerado, e a
--- conferencia acima nao pega: a nota copia o '1' do pedido. 19 contratos de venda futura sairam assim.
--- Filiais: as mesmas do job (imposto.icms.desonerado.filiais). Nas outras o pedido fica em '1' para sempre,
--- entao sem esse filtro elas nao faturariam mais.
--- So na criacao: nota antiga com pedido parado em '1' continua podendo ser alterada.
--- Nota feita de uma entrega: o pedido e o da linha da entrega (DLN1), como na SBO_SP_VALIDACAO_FINANCEIRA.
-IF :object_type = '13' AND :transaction_type = 'A' THEN
-
-    IF EXISTS (
-        SELECT 1
-        FROM "OINV" cab
-        INNER JOIN "INV1" linha ON linha."DocEntry" = cab."DocEntry"
-        LEFT JOIN "DLN1" entrega
-            ON linha."BaseType" = 15
-            AND entrega."DocEntry" = linha."BaseEntry"
-            AND entrega."LineNum" = linha."BaseLine"
-        INNER JOIN "ORDR" pedido
-            ON (linha."BaseType" = 17 AND pedido."DocEntry" = linha."BaseEntry")
-            OR (entrega."BaseType" = 17 AND pedido."DocEntry" = entrega."BaseEntry")
-        WHERE cab."DocEntry" = :list_of_cols_val_tab_del
-            AND cab."CANCELED" = 'N'
-            AND pedido."BPLId" IN (2, 4, 11, 17, 18)
-            AND pedido."U_pedido_update" = '1'
-    )
-    THEN
-        error := 89;
-        error_message :=
-            'O pedido ainda está calculando o ICMS desonerado e fica pendente até o cálculo terminar. Tente de novo depois do cálculo.';
-    END IF;
-
-END IF;
-
--- Entrega de pedido que ainda espera o calculo: mesma regra. A entrega fecha o pedido e o job so le pedido
--- aberto, entao o calculo nunca mais rodaria e a nota da entrega ficaria barrada para sempre.
+-- Entrega de pedido que ainda espera o calculo do ICMS desonerado (erro 89)
+-- A regra da nota, com a explicacao das filiais, fica na SBO_SP_VALIDACAO_FINANCEIRA: o erro dado aqui para nota (13) e
+-- apagado em seguida pela SBO_SP_TransactionNotification_Rovema. Entrega e pedido nao passam por aquele trecho.
+-- A entrega fecha o pedido e o job so le pedido aberto: sem a trava o calculo nunca mais rodaria e a nota da entrega
+-- ficaria barrada para sempre.
 IF :object_type = '15' AND :transaction_type = 'A' THEN
 
     IF EXISTS (

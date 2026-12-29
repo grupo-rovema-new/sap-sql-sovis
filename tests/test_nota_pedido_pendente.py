@@ -8,12 +8,14 @@ MESSAGE = 'O pedido ainda estÃ¡ calculando o ICMS desonerado e fica pendente atÃ
 
 
 class PendingOrderInvoiceTest(unittest.TestCase):
-    """Runs the pending order blocks of SBO_SP_VALIDACAO_VENDA for invoice 10 and delivery 30."""
+    """Runs the pending order rule: invoice 10 in SBO_SP_VALIDACAO_FINANCEIRA, delivery 30 in SBO_SP_VALIDACAO_VENDA."""
 
     def setUp(self):
-        sql = (Path(__file__).resolve().parents[1] / 'src/transactions/SBO_SP_VALIDACAO_VENDA.sql').read_text()
-        self.query, self.message = self.block(sql, 13)
-        self.delivery_query, self.delivery_message = self.block(sql, 15)
+        root = Path(__file__).resolve().parents[1] / 'src/transactions'
+        self.venda = (root / 'SBO_SP_VALIDACAO_VENDA.sql').read_text()
+        self.financeira = (root / 'SBO_SP_VALIDACAO_FINANCEIRA.sql').read_text()
+        self.query, self.message = self.block(self.financeira, 13, r' AND IFNULL\(:error, 0\) = 0')
+        self.delivery_query, self.delivery_message = self.block(self.venda, 15)
         self.db = sqlite3.connect(':memory:')
         self.addCleanup(self.db.close)
         self.db.executescript('''
@@ -24,8 +26,8 @@ class PendingOrderInvoiceTest(unittest.TestCase):
             CREATE TABLE ORDR (DocEntry INTEGER, BPLId INTEGER, U_pedido_update TEXT);
         ''')
 
-    def block(self, sql, object_type):
-        block = re.search(rf"IF :object_type = '{object_type}' AND :transaction_type = 'A' THEN\s+IF EXISTS \((.+?)\n    \)"
+    def block(self, sql, object_type, guard=''):
+        block = re.search(rf"IF :object_type = '{object_type}' AND :transaction_type = 'A'{guard} THEN\s+IF EXISTS \((.+?)\n    \)"
                           r"\s+THEN\s+error := 89;\s+error_message :=\s+'([^']+)';", sql, re.S)
         self.assertIsNotNone(block)
         return block.groups()
@@ -122,6 +124,16 @@ class PendingOrderInvoiceTest(unittest.TestCase):
         self.order()
         self.delivery((17, PEDIDO), canceled='C')
         self.assertFalse(self.delivery_refused())
+
+    def test_invoice_rule_runs_after_the_procedure_that_resets_the_error(self):
+        chain = (Path(__file__).resolve().parents[1] / 'src/transactions/SBO_SP_TransactionNotification.sql').read_text().upper()
+        reset, rule = (chain.index(f'CALL SBO_SP_{name}(') for name in ('TRANSACTIONNOTIFICATION_ROVEMA', 'VALIDACAO_FINANCEIRA'))
+        self.assertLess(reset, rule)
+        self.assertEqual(1, self.venda.count('error := 89;'))
+
+    def test_pix_demand_does_not_replace_the_pending_refusal(self):
+        self.assertLess(self.financeira.index('error := 89;'), self.financeira.index('pixPendente ='))
+        self.assertIn('IF :qtdPixPendente > 0 AND IFNULL(:error, 0) = 0 THEN', self.financeira)
 
     def test_message(self):
         self.assertEqual([MESSAGE] * 2, [self.message, self.delivery_message])
