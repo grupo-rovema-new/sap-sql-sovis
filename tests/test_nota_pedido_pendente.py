@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 NOTA, PEDIDO, OUTRO, ENTREGA = 10, 50, 51, 30
-MESSAGE = 'O pedido ainda está calculando o ICMS desonerado; aguarde alguns segundos e tente de novo. Se continuar, confira o preço do pedido e peça a liberação manual.'
+MESSAGE = 'O pedido ainda está calculando o ICMS desonerado e fica pendente até o cálculo terminar. Tente de novo depois do cálculo.'
 
 
 class PendingOrderInvoiceTest(unittest.TestCase):
