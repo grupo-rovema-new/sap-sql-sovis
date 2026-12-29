@@ -1,3 +1,4 @@
+import hashlib
 import re
 import unittest
 from pathlib import Path
@@ -12,7 +13,12 @@ class InadimplenciaClienteBalcaoTest(unittest.TestCase):
         guard = re.compile(
             r"""^[ \t]*AND fnValidaOtpBypass\('INADIMPLENCIA', ORDR\."U_otp_liberacao"\) = 0\n"""
             r"""[ \t]*-- Consumidor Final \(cadastro generico de balcao\) nao trava por inadimplencia\n"""
-            r"""[ \t]*AND ORDR\."CardCode" <> '[^'\n]+'[ \t]*$""",
+            r"""[ \t]*AND ORDR\."CardCode" <> '(?P<codigo>[^'\n]+)'[ \t]*$""",
             re.MULTILINE,
         )
-        self.assertIsNotNone(guard.search(pedido))
+        encontrado = guard.search(pedido)
+        self.assertIsNotNone(encontrado)
+        # Guarda o hash do literal de produção sem reproduzir o código do cliente no teste.
+        esperado = "4e753a0e247f1f3eed7737a4b8b9e5c30c90a19542eb0f995a9fc185bbba3422"
+        self.assertEqual(esperado, hashlib.sha256(encontrado.group('codigo').encode('utf-8')).hexdigest(),
+                         "O cliente isento deve ser o mesmo da produção.")
