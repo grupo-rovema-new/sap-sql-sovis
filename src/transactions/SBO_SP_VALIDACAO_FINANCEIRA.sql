@@ -107,6 +107,42 @@ IF :object_type IN ('17') AND :transaction_type IN ('A','U') THEN
 
 END IF;
 
+-- Nota de pedido que ainda espera o calculo do ICMS desonerado (erro 89) -----------------------
+-- O pedido nasce com U_pedido_update = '1' e o job do sap-rovema (SalesOrderCalculaDesoneradoSchedule,
+-- a cada 15 s) sobe o preco e volta para '0'. Nota feita antes disso sai com o preco sem o desonerado, e a
+-- conferencia do valor negociado (erro 88) nao pega: a nota copia o '1' do pedido. 19 contratos de venda futura sairam assim.
+-- Filiais: as mesmas do job (imposto.icms.desonerado.filiais). Nas outras o pedido fica em '1' para sempre,
+-- entao sem esse filtro elas nao faturariam mais.
+-- So na inclusao, sem o documento de cancelamento: nota antiga com pedido parado em '1' continua podendo ser alterada e cancelada.
+-- Nota feita de uma entrega: o pedido e o da linha da entrega (DLN1).
+-- Fica aqui, e nao na SBO_SP_VALIDACAO_VENDA com a regra da entrega, porque a SBO_SP_TransactionNotification_Rovema, chamada
+-- depois da VENDA, zera o erro das notas. Nao troca a recusa de uma regra anterior.
+IF :object_type = '13' AND :transaction_type = 'A' AND IFNULL(:error, 0) = 0 THEN
+
+    IF EXISTS (
+        SELECT 1
+        FROM "OINV" cab
+        INNER JOIN "INV1" linha ON linha."DocEntry" = cab."DocEntry"
+        LEFT JOIN "DLN1" entrega
+            ON linha."BaseType" = 15
+            AND entrega."DocEntry" = linha."BaseEntry"
+            AND entrega."LineNum" = linha."BaseLine"
+        INNER JOIN "ORDR" pedido
+            ON (linha."BaseType" = 17 AND pedido."DocEntry" = linha."BaseEntry")
+            OR (entrega."BaseType" = 17 AND pedido."DocEntry" = entrega."BaseEntry")
+        WHERE cab."DocEntry" = :list_of_cols_val_tab_del
+            AND cab."CANCELED" = 'N'
+            AND pedido."BPLId" IN (2, 4, 11, 17, 18)
+            AND pedido."U_pedido_update" = '1'
+    )
+    THEN
+        error := 89;
+        error_message :=
+            'O pedido ainda está calculando o ICMS desonerado e fica pendente até o cálculo terminar. Tente de novo depois do cálculo.';
+    END IF;
+
+END IF;
+
 -- Nota fiscal de saida de pedido com PIX pago: obriga apropriar o adiantamento ---------------
 -- O PIX gerado pelo pedido (sap-service, PixController.gerarChavePixByValor) vira um
 -- adiantamento ODPI com U_TX_DocTypeRef = 17 e U_TX_DocEntryRef = DocEntry do pedido.
@@ -198,7 +234,8 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 
     SELECT COUNT(1) INTO qtdPixPendente FROM :pixPendente;
 
-    IF :qtdPixPendente > 0 THEN
+    -- Recusa anterior continua valendo (o 89 acima, por exemplo): o PIX e cobrado na proxima tentativa.
+    IF :qtdPixPendente > 0 AND IFNULL(:error, 0) = 0 THEN
 
         SELECT "DocNum", "Exigido"
         INTO pixDocNum, pixExigido

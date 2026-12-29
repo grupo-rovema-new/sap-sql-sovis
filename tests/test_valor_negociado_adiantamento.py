@@ -12,7 +12,7 @@ class NegotiatedValueTest(unittest.TestCase):
     def setUp(self):
         root = Path(__file__).resolve().parents[1] / 'src'
         sql = (root / 'transactions/SBO_SP_VALIDACAO_VENDA.sql').read_text()
-        block = re.search(r"IF :object_type = '13' AND :transaction_type IN \('A','U'\) THEN\s+(SELECT.+?)\n    INTO\n"
+        block = re.search(r"IF :object_type = '13' AND :transaction_type = 'A' THEN\s+(SELECT.+?)\n    INTO\n"
                           r".+?(\n    FROM \"OINV\".+?);\s+IF valorNegociado IS NOT NULL\s+AND ABS\(ROUND\(valorNegociado, 2\)"
                           r" - ROUND\(totalDocumento, 2\)\) > :toleranciaResiduo\s+THEN\s+error := 88;", sql, re.S)
         self.assertIsNotNone(block)
@@ -26,7 +26,7 @@ class NegotiatedValueTest(unittest.TestCase):
                                 lambda quantity, lines: base + per_unit * (quantity or 0) + per_line * lines)
         self.db.executescript('''
             CREATE TABLE OINV (DocEntry INTEGER, DocTotal REAL, DpmAmnt REAL, TotalExpns REAL, BPLId INTEGER,
-                CardCode TEXT, U_pedido_update TEXT);
+                CardCode TEXT, U_pedido_update TEXT, CANCELED TEXT);
             CREATE TABLE INV1 (DocEntry INTEGER, Quantity REAL, U_preco_negociado REAL, LineTotal REAL, Usage INTEGER);
             CREATE TABLE INV3 (DocEntry INTEGER, ExpnsCode INTEGER, LineTotal REAL, U_frete_negociado REAL);
             CREATE TABLE OUSG (ID INTEGER, FreeChrgBP TEXT);
@@ -34,10 +34,10 @@ class NegotiatedValueTest(unittest.TestCase):
             INSERT INTO OUSG VALUES (9, 'N');
         ''')
 
-    def refused(self, total, draw, *lines, freight=0, pending='0'):
+    def refused(self, total, draw, *lines, freight=0, pending='0', canceled='N'):
         """lines: (quantity, negotiated price)."""
         self.db.executescript('DELETE FROM OINV; DELETE FROM INV1; DELETE FROM INV3;')
-        self.db.execute("INSERT INTO OINV VALUES (?, ?, ?, ?, 2, 'C1', ?)", (NOTA, total, draw, freight, pending))
+        self.db.execute("INSERT INTO OINV VALUES (?, ?, ?, ?, 2, 'C1', ?, ?)", (NOTA, total, draw, freight, pending, canceled))
         # LineTotal carries the exempted ICMS, so it is not the negotiated value
         self.db.executemany('INSERT INTO INV1 VALUES (?, ?, ?, ?, 9)',
                             [(NOTA, q, price, q * price * 1.2) for q, price in lines])
@@ -73,6 +73,10 @@ class NegotiatedValueTest(unittest.TestCase):
             self.assertFalse(self.refused(total, draw, (10, 100)))
         for total, draw in ((1000.08, 0), (0, 1000.08)):
             self.assertTrue(self.refused(total, draw, (10, 100)))
+
+    def test_cancellation_document_of_an_old_invoice_is_accepted(self):
+        self.assertTrue(self.refused(990, 0, (10, 100)))
+        self.assertFalse(self.refused(990, 0, (10, 100), canceled='C'))
 
     def test_pending_calculation_is_still_skipped(self):
         self.assertFalse(self.refused(0, 0, (10, 100), pending='1'))
