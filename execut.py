@@ -22,6 +22,7 @@ MARCADOR = '${TRAVA_OTP_SECRET}'
 VARIAVEL = 'TRAVA_OTP_SECRET'
 CATALOGO = {'VIEW': ('VIEWS', 'VIEW_NAME'), 'PROCEDURE': ('PROCEDURES', 'PROCEDURE_NAME'), 'FUNCTION': ('FUNCTIONS', 'FUNCTION_NAME')}
 CABECALHO = re.compile(r'\s*CREATE\s+(OR\s+REPLACE\s+)?(VIEW|PROCEDURE|FUNCTION)\s+(?:"([^"]+)"|([A-Za-z_]\w*))', re.I)
+CRIACAO = re.compile(r'\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:VIEW|PROCEDURE|FUNCTION)\s+(?:(?:"[^"]+"|[A-Za-z_]\w*)\s*\.\s*)?(?:"([^"]+)"|([A-Za-z_]\w*))', re.I)
 ATRIBUICAO_SENSIVEL = re.compile(r"(\b\w*(?:secret|segredo|senha|password|token)\w*\s*:?=\s*)N?'(?:[^']|'')*'", re.I)
 ORDEM = {'FUNCTION': 0, 'VIEW': 1, 'PROCEDURE': 2}
 
@@ -61,8 +62,8 @@ def corpo(tipo, sql):
 def ler_retidos(raiz=RAIZ):
     retidos = {}
     caminho = raiz / RETIDOS
-    if not caminho.exists():
-        return retidos
+    if not caminho.is_file():
+        raise ErroDePublicacao(f'{RETIDOS}: lista nao encontrada. Sem ela, objeto retido seria publicado')
     for linha in caminho.read_text(encoding='utf-8').splitlines():
         if not linha.strip() or linha.startswith('#'):
             continue
@@ -72,7 +73,19 @@ def ler_retidos(raiz=RAIZ):
         if not (raiz / arquivo).is_file():
             raise ErroDePublicacao(f'{RETIDOS}: arquivo inexistente "{arquivo}"')
         retidos[arquivo] = motivo
+    if not retidos:
+        raise ErroDePublicacao(f'{RETIDOS}: lista vazia. Sem ela, objeto retido seria publicado')
     return retidos
+
+
+def nomes_retidos(retidos, raiz):
+    """Nome (sem diferenca de maiuscula) de cada objeto criado por arquivo retido: copia ou arquivo renomeado tambem fica retido."""
+    nomes = {}
+    for arquivo in retidos:
+        sql = sem_comentarios((raiz / arquivo).read_text(encoding='utf-8-sig'))
+        for entre_aspas, simples in CRIACAO.findall(sql):
+            nomes[(entre_aspas or simples).upper()] = arquivo
+    return nomes
 
 
 def ler_objeto(raiz, arquivo):
@@ -122,6 +135,7 @@ def ordenar(objetos):
 def carregar(raiz=RAIZ):
     """Objetos a publicar, em ordem, e os retidos. Junta todos os erros numa mensagem so."""
     retidos, objetos, erros, vistos = ler_retidos(raiz), [], [], {}
+    nomes = nomes_retidos(retidos, raiz)
     for caminho in sorted((raiz / 'src').rglob('*.sql')):
         arquivo = caminho.relative_to(raiz).as_posix()
         if arquivo in retidos:
@@ -131,6 +145,8 @@ def carregar(raiz=RAIZ):
         except (ErroDePublicacao, UnicodeDecodeError) as erro:
             erros.append(str(erro))
             continue
+        if objeto.nome.upper() in nomes:
+            erros.append(f'{arquivo}: cria {objeto.nome}, retido em {RETIDOS} por {nomes[objeto.nome.upper()]}')
         if objeto.chave in vistos:
             erros.append(f'{objeto.nome}: criado em dois arquivos, {vistos[objeto.chave]} e {arquivo}')
         vistos[objeto.chave] = arquivo

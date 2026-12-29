@@ -1,5 +1,7 @@
 import contextlib
 import io
+import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -32,6 +34,8 @@ class ExecutTest(unittest.TestCase):
         self.raiz = Path(pasta.name)
         (self.raiz / 'src').mkdir()
         (self.raiz / 'deploy').mkdir()
+        self.arquivo('retido.sql', VIEW.format('RETIDO', 'X'))
+        self.reter('src/retido.sql | producao diferente\n')
 
     def arquivo(self, nome, sql):
         (self.raiz / 'src' / nome).write_text(sql, encoding='utf-8')
@@ -67,6 +71,7 @@ class ExecutTest(unittest.TestCase):
         self.recusa('criado em dois arquivos')
 
     def test_held_file_is_skipped_and_needs_a_reason(self):
+        (self.raiz / 'src/retido.sql').unlink()
         self.arquivo('a.sql', 'SELECT 1 FROM DUMMY')
         self.reter('# lista\nsrc/a.sql | consulta avulsa\n')
         self.assertEqual(([], {'src/a.sql': 'consulta avulsa'}), execut.carregar(self.raiz))
@@ -74,6 +79,44 @@ class ExecutTest(unittest.TestCase):
         self.recusa('falta o motivo')
         self.reter('src/sumiu.sql | motivo\n')
         self.recusa('inexistente')
+
+    def test_copy_of_a_held_object_is_refused_by_its_name(self):
+        procedure = 'CREATE OR REPLACE PROCEDURE {} AS BEGIN END'
+        self.arquivo('h.sql', procedure.format('SBO_SP_Regra'))
+        self.reter('src/h.sql | producao diferente\n')
+        self.arquivo('retido.sql', VIEW.format('OUTRA', 'X'))
+        for nome in ('SBO_SP_Regra', 'sbo_sp_regra', '"SBO_SP_REGRA"', '"Sbo_Sp_Regra"'):
+            with self.subTest(nome):
+                self.arquivo('copia.sql', '-- renomeado\n' + procedure.format(nome))
+                self.recusa('src/copia.sql: cria .* retido em .* por src/h.sql')
+        self.arquivo('copia.sql', procedure.format('SBO_SP_REGRA2'))
+        self.assertEqual(['OUTRA', 'SBO_SP_REGRA2'], [o.nome for o in execut.carregar(self.raiz)[0]])
+
+    def test_renamed_copy_of_a_real_held_file_is_refused(self):
+        original = 'src/transactions/SBO_SP_VALIDACAO_VENDA.sql'
+        shutil.copytree(RAIZ / 'src', self.raiz / 'src', dirs_exist_ok=True)
+        (self.raiz / 'src/retido.sql').unlink()
+        shutil.copy(RAIZ / execut.RETIDOS, self.raiz / execut.RETIDOS)
+        self.assertIn(original, execut.carregar(self.raiz)[1])
+        shutil.copy(RAIZ / original, self.raiz / 'src/transactions/renomeada.sql')
+        self.recusa(f'renomeada.sql: cria SBO_SP_VALIDACAO_VENDA, retido em .* por {original}')
+
+    def test_missing_or_empty_list_stops_the_publication(self):
+        for vazio in ('', '# so comentario\n\n'):
+            self.reter(vazio)
+            self.recusa('lista vazia')
+        (self.raiz / execut.RETIDOS).unlink()
+        self.recusa('lista nao encontrada')
+
+    def test_both_workflows_validate_before_publishing(self):
+        def validar(nome):
+            texto = (RAIZ / '.github/workflows' / nome).read_text(encoding='utf-8')
+            self.assertIn('    needs: validar\n', texto)
+            return re.search(r'  validar:\n(?:    .*\n|\n)+', texto).group(0).strip()
+        producao = validar('producao.yml')
+        self.assertIn('python3 execut.py --validar', producao)
+        self.assertIn('python3 -m unittest discover -s tests', producao)
+        self.assertEqual(producao, validar('homologacao.yml'))
 
     def test_dependency_goes_first(self):
         self.arquivo('a.sql', VIEW.format('A', 'Z'))
@@ -114,6 +157,7 @@ class ExecutTest(unittest.TestCase):
     def test_compare_reads_only_and_classifies(self):
         for n in 'ABC':
             self.arquivo(f'{n}.sql', VIEW.format(n, 'X') + ';')
+        (self.raiz / 'src/retido.sql').unlink()
         self.arquivo('h.sql', VIEW.format('H', 'X'))
         self.reter('src/h.sql | producao diferente\n')
         cursor = Cursor(catalogo={'VIEWS': [('A', 'select 1'), ('B', 'SELECT 1  AS "N"\nFROM X -- igual'), ('H', 'x'), ('SO_LA', 'x')]})
