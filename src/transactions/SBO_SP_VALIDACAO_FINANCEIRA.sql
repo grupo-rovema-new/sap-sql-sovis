@@ -17,6 +17,9 @@ BEGIN
 DECLARE qtdPixPendente int;
 DECLARE pixDocNum int;
 DECLARE pixExigido decimal(19,6);
+DECLARE valorNegociado number;
+DECLARE totalDocumento number;
+DECLARE toleranciaResiduo number;
 
 IF :object_type IN ('17') AND :transaction_type IN ('A','U') THEN
 
@@ -145,6 +148,87 @@ IF :object_type = '13' AND :transaction_type = 'A' AND IFNULL(:error, 0) = 0 THE
 
 END IF;
 
+-- Nota diferente do valor negociado (erro 88) ---------------------------------------------------
+-- Mesma conta e mesma folga da trava do pedido, explicadas na SBO_SP_VALIDACAO_VENDA. Fica aqui, e nao la, pelo mesmo
+-- motivo do erro 89 acima. Nao troca a recusa de uma regra anterior.
+-- Encontrado = DocTotal + DpmAmnt: o adiantamento usado na nota (PIX pago, por exemplo) abate o DocTotal, que
+-- chega a zero. Sem somar de volta, toda nota paga por adiantamento seria recusada.
+-- So na inclusao e nunca no documento de cancelamento ('C'): ha nota antiga fora da regra, e ela tem que continuar
+-- podendo ser alterada e cancelada.
+IF :object_type = '13' AND :transaction_type = 'A' AND IFNULL(:error, 0) = 0 THEN
+
+    SELECT
+        ROUND(
+            SUM(
+                CASE
+                    WHEN COALESCE(linha."U_preco_negociado", 0) > 0
+                        THEN ROUND(linha."U_preco_negociado" * linha."Quantity", 2)
+                    ELSE ROUND(COALESCE(linha."LineTotal", 0), 2)
+                END
+            )
+            + MAX(
+                COALESCE(cab."TotalExpns", 0)
+                - COALESCE(frete."FreteLancado", 0)
+                + COALESCE(frete."FreteEsperado", 0)
+            ),
+            2
+        ),
+        ROUND(MAX(cab."DocTotal" + COALESCE(cab."DpmAmnt", 0)), 2),
+        "Tolerancia_Arredondamento_Desonerado"(
+            SUM(COALESCE(linha."Quantity", 0)), COUNT(1))
+    INTO
+        valorNegociado,
+        totalDocumento,
+        toleranciaResiduo
+    FROM "OINV" cab
+    INNER JOIN "INV1" linha ON linha."DocEntry" = cab."DocEntry"
+    INNER JOIN "OUSG" usg ON usg."ID" = linha."Usage"
+    LEFT JOIN (
+        SELECT d."DocEntry",
+            SUM(COALESCE(d."LineTotal", 0)) AS "FreteLancado",
+            SUM(
+                CASE
+                    WHEN COALESCE(d."U_frete_negociado", 0) > 0 THEN d."U_frete_negociado"
+                    ELSE COALESCE(d."LineTotal", 0)
+                END
+            ) AS "FreteEsperado"
+        FROM "INV3" d
+        WHERE d."ExpnsCode" = 1
+          AND d."DocEntry" = :list_of_cols_val_tab_del
+        GROUP BY d."DocEntry"
+    ) frete ON frete."DocEntry" = cab."DocEntry"
+    WHERE cab."DocEntry" = :list_of_cols_val_tab_del
+      AND cab."CANCELED" <> 'C'
+      AND cab."BPLId" IN (2, 4, 11, 17, 18)
+      AND COALESCE(usg."FreeChrgBP", 'N') = 'N'
+      AND NOT EXISTS (
+          SELECT 1 FROM "OBPL" filial_cliente
+          WHERE filial_cliente."DflCust" = cab."CardCode"
+            AND COALESCE(filial_cliente."Disabled", 'N') = 'N'
+      )
+      AND COALESCE(cab."U_pedido_update", '0') <> '1'
+      AND EXISTS (
+          SELECT 1 FROM "INV1" linha_negociada
+          WHERE linha_negociada."DocEntry" = cab."DocEntry"
+            AND COALESCE(linha_negociada."U_preco_negociado", 0) > 0
+      );
+
+    IF valorNegociado IS NOT NULL
+       AND ABS(ROUND(valorNegociado, 2) - ROUND(totalDocumento, 2)) > :toleranciaResiduo
+    THEN
+        error := 88;
+        error_message :=
+              'O total do documento diverge do valor negociado. Esperado '
+            || TO_NVARCHAR(valorNegociado)
+            || ', encontrado '
+            || TO_NVARCHAR(totalDocumento)
+            || ' (tolerancia '
+            || TO_NVARCHAR(ROUND(:toleranciaResiduo, 2))
+            || ')';
+    END IF;
+
+END IF;
+
 -- Nota fiscal de saida de pedido com PIX pago: obriga apropriar o adiantamento ---------------
 -- O PIX gerado pelo pedido (sap-service, PixController.gerarChavePixByValor) vira um
 -- adiantamento ODPI com U_TX_DocTypeRef = 17 e U_TX_DocEntryRef = DocEntry do pedido.
@@ -236,7 +320,7 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 
     SELECT COUNT(1) INTO qtdPixPendente FROM :pixPendente;
 
-    -- Recusa anterior continua valendo (o 89 acima, por exemplo): o PIX e cobrado na proxima tentativa.
+    -- Recusa anterior continua valendo (89 ou 88 acima, por exemplo): o PIX e cobrado na proxima tentativa.
     IF :qtdPixPendente > 0 AND IFNULL(:error, 0) = 0 THEN
 
         SELECT "DocNum", "Exigido"
