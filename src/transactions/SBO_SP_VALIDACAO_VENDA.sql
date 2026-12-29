@@ -209,7 +209,7 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
     THEN
         error := 89;
         error_message :=
-            'O pedido ainda está calculando o ICMS desonerado; aguarde alguns segundos e tente de novo. Se continuar, confira o preço do pedido e peça a liberação manual.';
+            'O pedido ainda está calculando o ICMS desonerado e fica pendente até o cálculo terminar. Tente de novo depois do cálculo.';
     END IF;
 
 END IF;
@@ -232,7 +232,7 @@ IF :object_type = '15' AND :transaction_type = 'A' THEN
     THEN
         error := 89;
         error_message :=
-            'O pedido ainda está calculando o ICMS desonerado; aguarde alguns segundos e tente de novo. Se continuar, confira o preço do pedido e peça a liberação manual.';
+            'O pedido ainda está calculando o ICMS desonerado e fica pendente até o cálculo terminar. Tente de novo depois do cálculo.';
     END IF;
 
 END IF;
