@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 NOTA, PEDIDO, OUTRO, ENTREGA = 10, 50, 51, 30
-MESSAGE = 'O pedido ainda está calculando o ICMS desonerado; aguarde alguns segundos e tente de novo.'
+MESSAGE = 'O pedido ainda está calculando o ICMS desonerado; aguarde alguns segundos e tente de novo. Se continuar, confira o preço do pedido e peça a liberação manual.'
 
 
 class PendingOrderInvoiceTest(unittest.TestCase):
@@ -125,6 +125,8 @@ class PendingOrderInvoiceTest(unittest.TestCase):
 
     def test_message(self):
         self.assertEqual([MESSAGE] * 2, [self.message, self.delivery_message])
+        self.assertLessEqual(len(MESSAGE), 200)  # error_message nvarchar(200)
+        self.assertIn('calculando o ICMS desonerado', MESSAGE)  # CalculoDesoneradoPedido.recusouPendente
 
 
 if __name__ == '__main__':
