@@ -132,6 +132,17 @@ class PaidPixBalanceTest(unittest.TestCase):
         self.draw(NOTA, 100, advance=PIX + 50)
         self.assertEqual([], self.pending())
 
+    def test_partial_draw_that_leaves_nothing_to_collect_is_accepted(self):
+        self.total(60)
+        self.draw(NOTA, 60)
+        self.assertEqual([], self.pending())
+
+    def test_collectible_amount_must_exceed_the_one_cent_tolerance(self):
+        self.total(0.01)
+        self.assertEqual([], self.pending())
+        self.total(0.02)
+        self.assertEqual([0.02], self.pending())
+
     def test_message_keeps_the_exact_contract_for_the_backend_pix_retry(self):
         expected = (
             "error := 7; error_message := "

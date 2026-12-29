@@ -58,6 +58,8 @@ IF :object_type IN ('17') AND :transaction_type IN ('A','U') THEN
                     CI."CardCode" = ORDR."CardCode"
             )
             AND fnValidaOtpBypass('INADIMPLENCIA', ORDR."U_otp_liberacao") = 0
+            -- Consumidor Final (cadastro generico de balcao) nao trava por inadimplencia
+            AND ORDR."CardCode" <> 'CLI0003676'
             -- Retirada de contrato de venda futura quitado nao bloqueia: todo adiantamento
             -- (ODPI do cliente, nao cancelado e sem devolucao) do contrato existente esta pago, sem parcela em aberto.
             AND NOT (
