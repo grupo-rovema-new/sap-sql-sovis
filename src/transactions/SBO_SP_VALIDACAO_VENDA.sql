@@ -187,12 +187,41 @@ END IF;
 -- Filiais: as mesmas do job (imposto.icms.desonerado.filiais). Nas outras o pedido fica em '1' para sempre,
 -- entao sem esse filtro elas nao faturariam mais.
 -- So na criacao: nota antiga com pedido parado em '1' continua podendo ser alterada.
+-- Nota feita de uma entrega: o pedido e o da linha da entrega (DLN1), como na SBO_SP_VALIDACAO_FINANCEIRA.
 IF :object_type = '13' AND :transaction_type = 'A' THEN
 
     IF EXISTS (
         SELECT 1
         FROM "OINV" cab
         INNER JOIN "INV1" linha ON linha."DocEntry" = cab."DocEntry"
+        LEFT JOIN "DLN1" entrega
+            ON linha."BaseType" = 15
+            AND entrega."DocEntry" = linha."BaseEntry"
+            AND entrega."LineNum" = linha."BaseLine"
+        INNER JOIN "ORDR" pedido
+            ON (linha."BaseType" = 17 AND pedido."DocEntry" = linha."BaseEntry")
+            OR (entrega."BaseType" = 17 AND pedido."DocEntry" = entrega."BaseEntry")
+        WHERE cab."DocEntry" = :list_of_cols_val_tab_del
+            AND cab."CANCELED" = 'N'
+            AND pedido."BPLId" IN (2, 4, 11, 17, 18)
+            AND pedido."U_pedido_update" = '1'
+    )
+    THEN
+        error := 89;
+        error_message :=
+            'O pedido ainda está calculando o ICMS desonerado; aguarde alguns segundos e tente de novo.';
+    END IF;
+
+END IF;
+
+-- Entrega de pedido que ainda espera o calculo: mesma regra. A entrega fecha o pedido e o job so le pedido
+-- aberto, entao o calculo nunca mais rodaria e a nota da entrega ficaria barrada para sempre.
+IF :object_type = '15' AND :transaction_type = 'A' THEN
+
+    IF EXISTS (
+        SELECT 1
+        FROM "ODLN" cab
+        INNER JOIN "DLN1" linha ON linha."DocEntry" = cab."DocEntry"
         INNER JOIN "ORDR" pedido ON pedido."DocEntry" = linha."BaseEntry"
         WHERE cab."DocEntry" = :list_of_cols_val_tab_del
             AND cab."CANCELED" = 'N'

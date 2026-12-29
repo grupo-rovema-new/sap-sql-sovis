@@ -481,7 +481,8 @@ END IF;
 --
 -- Vale para qualquer adiantamento, não só o marcado com o contrato: no 353 (NF 70021) o adiantamento
 -- não tinha "U_venda_futura". Exceção: o PIX pago do próprio pedido faturado, que a
--- SBO_SP_VALIDACAO_FINANCEIRA obriga a abater - sem ela as duas regras barrariam a nota.
+-- SBO_SP_VALIDACAO_FINANCEIRA obriga a abater - sem ela as duas regras barrariam a nota. O pedido é achado
+-- como lá: pela linha da nota ou pela linha da entrega (DLN1) em que a nota se baseia.
 -- Só na inclusão: o abatimento não muda depois, e na atualização travaria as notas que já existem.
 -- Documento de cancelamento ('C') fica de fora, para essas notas poderem ser canceladas.
 IF :object_type = '13' AND :transaction_type = 'A' THEN
@@ -500,11 +501,17 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 		AND NOT EXISTS (
 			SELECT 1
 			FROM "INV1" LINHA
+			LEFT JOIN "DLN1" LINHA_ENTREGA
+				ON LINHA."BaseType" = 15
+				AND LINHA_ENTREGA."DocEntry" = LINHA."BaseEntry"
+				AND LINHA_ENTREGA."LineNum" = LINHA."BaseLine"
 			WHERE
 				LINHA."DocEntry" = NOTA."DocEntry"
-				AND LINHA."BaseType" = 17
 				AND ADT."U_TX_DocTypeRef" = 17                                      -- PIX do pedido desta nota
-				AND LINHA."BaseEntry" = ADT."U_TX_DocEntryRef"
+				AND (
+					(LINHA."BaseType" = 17 AND LINHA."BaseEntry" = ADT."U_TX_DocEntryRef")
+					OR (LINHA_ENTREGA."BaseType" = 17 AND LINHA_ENTREGA."BaseEntry" = ADT."U_TX_DocEntryRef")
+				)
 		);
 
 	IF :entregaComAdiantamento > 0 THEN

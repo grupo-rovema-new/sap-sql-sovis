@@ -3,7 +3,7 @@ import sqlite3
 import unittest
 from pathlib import Path
 
-ENTREGA, PEDIDO, ADIANTAMENTO = 1, 50, 900
+ENTREGA, PEDIDO, ADIANTAMENTO, ODLN = 1, 50, 900, 30
 
 
 class DeliveryDrawingAdvanceTest(unittest.TestCase):
@@ -17,14 +17,18 @@ class DeliveryDrawingAdvanceTest(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.executescript('''
             CREATE TABLE OINV (DocEntry INTEGER, CANCELED TEXT, U_venda_futura INTEGER, U_entrega_vf TEXT);
-            CREATE TABLE INV1 (DocEntry INTEGER, BaseType INTEGER, BaseEntry INTEGER);
+            CREATE TABLE INV1 (DocEntry INTEGER, BaseType INTEGER, BaseEntry INTEGER, BaseLine INTEGER);
+            CREATE TABLE DLN1 (DocEntry INTEGER, LineNum INTEGER, BaseType INTEGER, BaseEntry INTEGER);
             CREATE TABLE INV9 (DocEntry INTEGER, BaseAbs INTEGER);
             CREATE TABLE ODPI (DocEntry INTEGER, U_venda_futura INTEGER, U_TX_DocTypeRef INTEGER, U_TX_DocEntryRef INTEGER);
         ''')
 
-    def refused(self, canceled='N', contract=318, delivery='1', advance=(318, None, None), draws=True):
+    def refused(self, canceled='N', contract=318, delivery='1', advance=(318, None, None), draws=True, via_delivery=False):
         self.db.execute('INSERT INTO OINV VALUES (?, ?, ?, ?)', (ENTREGA, canceled, contract, delivery))
-        self.db.executemany('INSERT INTO INV1 VALUES (?, 17, ?)', [(ENTREGA, PEDIDO), (ENTREGA, PEDIDO)])
+        base = (15, ODLN) if via_delivery else (17, PEDIDO)
+        self.db.executemany('INSERT INTO INV1 VALUES (?, ?, ?, ?)', [(ENTREGA, *base, 0), (ENTREGA, *base, 1)])
+        if via_delivery:
+            self.db.executemany('INSERT INTO DLN1 VALUES (?, ?, 17, ?)', [(ODLN, 0, PEDIDO), (ODLN, 1, PEDIDO), (ODLN, 2, PEDIDO + 1)])
         self.db.execute('INSERT INTO ODPI VALUES (?, ?, ?, ?)', (ADIANTAMENTO, *advance))
         if draws:
             self.db.execute('INSERT INTO INV9 VALUES (?, ?)', (ENTREGA, ADIANTAMENTO))
@@ -44,6 +48,19 @@ class DeliveryDrawingAdvanceTest(unittest.TestCase):
 
     def test_paid_pix_of_the_invoiced_order_is_allowed(self):
         self.assertFalse(self.refused(advance=(None, 17, PEDIDO)))
+
+    def test_pix_of_the_origin_order_through_a_delivery(self):
+        cases = {
+            'origin order PIX': ((None, 17, PEDIDO), False),
+            'another order PIX, on a delivery line not invoiced': ((None, 17, PEDIDO + 1), True),
+            'contract advance without the order reference': ((318, None, None), True),
+            'reference to the delivery number': ((None, 17, ODLN), True),
+            'reference to another document type': ((None, 23, PEDIDO), True),
+        }
+        for name, (advance, expected) in cases.items():
+            with self.subTest(name):
+                self.db.executescript('DELETE FROM OINV; DELETE FROM INV1; DELETE FROM DLN1; DELETE FROM ODPI; DELETE FROM INV9;')
+                self.assertEqual(expected, self.refused(advance=advance, via_delivery=True))
 
     def test_delivery_without_draw_is_allowed(self):
         self.assertFalse(self.refused(draws=False))
