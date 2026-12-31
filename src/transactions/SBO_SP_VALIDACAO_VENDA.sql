@@ -104,76 +104,31 @@ IF :object_type = '17' AND :transaction_type IN ('A','U') THEN
 
 END IF;
 
--- Nota fiscal de saida
-IF :object_type = '13' AND :transaction_type IN ('A','U') THEN
+-- Nota fiscal de saida: a mesma conta fica na SBO_SP_VALIDACAO_FINANCEIRA. O erro dado aqui para nota (13) e apagado em
+-- seguida pela SBO_SP_TransactionNotification_Rovema. Mudou a conta do pedido, muda la.
 
-    SELECT
-        ROUND(
-            SUM(
-                CASE
-                    WHEN COALESCE(linha."U_preco_negociado", 0) > 0
-                        THEN ROUND(linha."U_preco_negociado" * linha."Quantity", 2)
-                    ELSE ROUND(COALESCE(linha."LineTotal", 0), 2)
-                END
-            )
-            + MAX(
-                COALESCE(cab."TotalExpns", 0)
-                - COALESCE(frete."FreteLancado", 0)
-                + COALESCE(frete."FreteEsperado", 0)
-            ),
-            2
-        ),
-        ROUND(MAX(cab."DocTotal"), 2),
-        "Tolerancia_Arredondamento_Desonerado"(
-            SUM(COALESCE(linha."Quantity", 0)), COUNT(1))
-    INTO
-        valorNegociado,
-        totalDocumento,
-        toleranciaResiduo
-    FROM "OINV" cab
-    INNER JOIN "INV1" linha ON linha."DocEntry" = cab."DocEntry"
-    INNER JOIN "OUSG" usg ON usg."ID" = linha."Usage"
-    LEFT JOIN (
-        SELECT d."DocEntry",
-            SUM(COALESCE(d."LineTotal", 0)) AS "FreteLancado",
-            SUM(
-                CASE
-                    WHEN COALESCE(d."U_frete_negociado", 0) > 0 THEN d."U_frete_negociado"
-                    ELSE COALESCE(d."LineTotal", 0)
-                END
-            ) AS "FreteEsperado"
-        FROM "INV3" d
-        WHERE d."ExpnsCode" = 1
-          AND d."DocEntry" = :list_of_cols_val_tab_del
-        GROUP BY d."DocEntry"
-    ) frete ON frete."DocEntry" = cab."DocEntry"
-    WHERE cab."DocEntry" = :list_of_cols_val_tab_del
-      AND cab."BPLId" IN (2, 4, 11, 17, 18)
-      AND COALESCE(usg."FreeChrgBP", 'N') = 'N'
-      AND NOT EXISTS (
-          SELECT 1 FROM "OBPL" filial_cliente
-          WHERE filial_cliente."DflCust" = cab."CardCode"
-            AND COALESCE(filial_cliente."Disabled", 'N') = 'N'
-      )
-      AND COALESCE(cab."U_pedido_update", '0') <> '1'
-      AND EXISTS (
-          SELECT 1 FROM "INV1" linha_negociada
-          WHERE linha_negociada."DocEntry" = cab."DocEntry"
-            AND COALESCE(linha_negociada."U_preco_negociado", 0) > 0
-      );
+-- Entrega de pedido que ainda espera o calculo do ICMS desonerado (erro 89)
+-- A regra da nota, com a explicacao das filiais, fica na SBO_SP_VALIDACAO_FINANCEIRA: o erro dado aqui para nota (13) e
+-- apagado em seguida pela SBO_SP_TransactionNotification_Rovema. Entrega e pedido nao passam por aquele trecho.
+-- A entrega fecha o pedido e o job so le pedido aberto: sem a trava o calculo nunca mais rodaria e a nota da entrega
+-- ficaria barrada para sempre.
+IF :object_type = '15' AND :transaction_type = 'A' THEN
 
-    IF valorNegociado IS NOT NULL
-       AND ABS(ROUND(valorNegociado, 2) - ROUND(totalDocumento, 2)) > :toleranciaResiduo
+    IF EXISTS (
+        SELECT 1
+        FROM "ODLN" cab
+        INNER JOIN "DLN1" linha ON linha."DocEntry" = cab."DocEntry"
+        INNER JOIN "ORDR" pedido ON pedido."DocEntry" = linha."BaseEntry"
+        WHERE cab."DocEntry" = :list_of_cols_val_tab_del
+            AND cab."CANCELED" = 'N'
+            AND linha."BaseType" = 17
+            AND pedido."BPLId" IN (2, 4, 11, 17, 18)
+            AND pedido."U_pedido_update" = '1'
+    )
     THEN
-        error := 88;
+        error := 89;
         error_message :=
-              'O total do documento diverge do valor negociado. Esperado '
-            || TO_NVARCHAR(valorNegociado)
-            || ', encontrado '
-            || TO_NVARCHAR(totalDocumento)
-            || ' (tolerancia '
-            || TO_NVARCHAR(ROUND(:toleranciaResiduo, 2))
-            || ')';
+            'O pedido ainda está calculando o ICMS desonerado e fica pendente até o cálculo terminar. Tente de novo depois do cálculo.';
     END IF;
 
 END IF;

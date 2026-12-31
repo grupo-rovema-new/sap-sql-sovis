@@ -5,12 +5,35 @@ on:
     tags:
       - "v*.*.*"
   workflow_dispatch:
+    inputs:
+      modo:
+        description: 'comparar: so mostra o que mudaria. publicar: altera a producao'
+        type: choice
+        options: [comparar, publicar]
+        default: comparar
 
 permissions:
   contents: write
 
+concurrency:
+  group: sap-sql-producao
+
 jobs:
+  validar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3.5.2
+        with:
+          fetch-depth: 0
+      - name: So publica o que esta na master
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/master
+      - name: Validar arquivos e testes
+        run: |
+          python3 execut.py --validar
+          python3 -m unittest discover -s tests
+
   initialize-ec2:
+    needs: validar
     runs-on: ubuntu-latest
 
     steps:
@@ -64,6 +87,7 @@ jobs:
         DATABASENAME: ${{secrets.DATABASENAME}}
         INSTANCENUMBER: ${{secrets.INSTANCENUMBER}}
         CURRENTSCHEMA: ${{secrets.CURRENTSCHEMA_PRODUCTION}}
+        TRAVA_OTP_SECRET: ${{secrets.TRAVA_OTP_SECRET}}
     steps:
       - uses: actions/checkout@v3.5.2
       - name: dependencias
@@ -71,10 +95,11 @@ jobs:
           pip install hdbcli
       - name: Run Deploymenet
         run:
-          python3 execut.py
+          python3 execut.py ${{ (github.event_name == 'workflow_dispatch' && inputs.modo != 'publicar') && '--comparar' || '' }}
 
   notification:
     needs: [producao]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -105,7 +130,7 @@ jobs:
   terminate-ec2:
     runs-on: ubuntu-latest
     needs: [initialize-ec2,producao]
-    if: always()
+    if: always() && needs.initialize-ec2.result != 'skipped'
 
     steps:
     - name: Checkout code

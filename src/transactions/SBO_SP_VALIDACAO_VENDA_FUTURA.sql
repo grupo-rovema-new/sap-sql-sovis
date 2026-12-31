@@ -127,6 +127,58 @@ IF :object_type = '14' AND :transaction_type = 'A' THEN
 END IF;
 
 
+-- Cancelamento de devolução de venda futura ---------------------------------------------------
+-- Devolução de contrato não se cancela, nem no cliente SAP nem pelo Service Layer: devolução errada
+-- se desfaz com uma nova nota de saída. Vale para a devolução com o contrato no cabeçalho e para a que
+-- só chega a ele pela nota devolvida, por linha (RIN1) ou por referência (RIN21, devolução avulsa).
+-- O SAP cancela criando outra ORIN com "CANCELED" = 'C' e linhas com base na original (BaseType 14):
+-- é ela que chega aqui na inclusão. O evento 'C', quando vem, traz a própria devolução.
+IF :object_type = '14' AND :transaction_type IN ('A','C') THEN
+	DECLARE devolucaoVfCancelada int = 0;
+
+	SELECT COUNT(*) INTO devolucaoVfCancelada
+	FROM "ORIN" DEV
+	WHERE
+		(
+			(:transaction_type = 'C' AND DEV."DocEntry" = :list_of_cols_val_tab_del)
+			OR (:transaction_type = 'A' AND DEV."DocEntry" IN (
+				SELECT CL."BaseEntry"
+				FROM "RIN1" CL
+					INNER JOIN "ORIN" CANC ON CANC."DocEntry" = CL."DocEntry"
+				WHERE
+					CANC."DocEntry" = :list_of_cols_val_tab_del
+					AND CANC."CANCELED" = 'C'
+					AND CL."BaseType" = 14
+			))
+		)
+		AND (
+			IFNULL(DEV."U_venda_futura", 0) > 0
+			OR EXISTS (
+				SELECT 1
+				FROM "RIN1" DL
+					INNER JOIN "OINV" NF ON NF."DocEntry" = DL."BaseEntry"
+				WHERE
+					DL."DocEntry" = DEV."DocEntry"
+					AND DL."BaseType" = 13
+					AND (IFNULL(NF."U_venda_futura", 0) > 0 OR IFNULL(NF."U_entrega_vf", '0') = '1')
+			)
+			OR EXISTS (
+				SELECT 1
+				FROM "RIN21" REF
+					INNER JOIN "OINV" NF ON NF."DocEntry" = REF."RefDocEntr"
+				WHERE
+					REF."DocEntry" = DEV."DocEntry"
+					AND REF."RefObjType" = 13
+					AND (IFNULL(NF."U_venda_futura", 0) > 0 OR IFNULL(NF."U_entrega_vf", '0') = '1')
+			)
+		);
+
+	IF :devolucaoVfCancelada > 0 THEN
+		error := 7;
+		error_message := 'Devolução não pode ser cancelada; para desfazer, emita uma nova nota de saída.';
+	END IF;
+END IF;
+
 -- Frete da nota de entrega de venda futura ----------------------------------------------------
 -- O frete é rateado sobre o SALDO do contrato, não sobre o contrato inteiro:
 --
@@ -311,6 +363,9 @@ FOR cur_row AS c_cursor1(v_isbn) DO
 	        -- Verifica se o campo "U_venda_futura" é diferente de NULL
 	        IF v_contract_docentry IS NOT NULL THEN
 	            -- Verifica se existe algum valor negativo na subtração do total de contrato menos as quantidades de cotação, pedido e nota para o mesmo ItemCode
+	            -- Cotação e pedido reservam só a quantidade em aberto da linha (OpenQty), como em saldo-itens-contrato.sql no sap-service:
+	            -- o que já virou pedido ou nota é contado lá, e por Quantity contava duas vezes. A cotação que está sendo adicionada
+	            -- ainda não teve baixa e vale inteira, por Quantity.
 	            IF EXISTS (
 	              WITH
 				    CONTRATO AS
@@ -322,20 +377,21 @@ FOR cur_row AS c_cursor1(v_isbn) DO
 				    ),
 				    COTACAO AS
 				    (
-				        SELECT LINHACOTACAO."ItemCode", SUM(LINHACOTACAO."Quantity") AS TOTAL_COTACAO
+				        SELECT LINHACOTACAO."ItemCode", SUM(CASE WHEN COTACAO."DocEntry" = :list_of_cols_val_tab_del AND :transaction_type = 'A'
+				                THEN LINHACOTACAO."Quantity" ELSE LINHACOTACAO."OpenQty" END) AS TOTAL_COTACAO
 				        FROM OQUT COTACAO
 				        INNER JOIN QUT1 LINHACOTACAO ON COTACAO."DocEntry" = LINHACOTACAO."DocEntry"
 				        INNER JOIN CONTRATO ON CONTRATO."DocEntry" = COTACAO."U_venda_futura" AND LINHACOTACAO."ItemCode" = CONTRATO."U_itemCode"
-				      	WHERE "DocStatus" = 'O'
+				      	WHERE COTACAO."DocStatus" = 'O' AND COTACAO."CANCELED" = 'N' AND LINHACOTACAO."LineStatus" = 'O'
 				        GROUP BY LINHACOTACAO."ItemCode"
 				    ),
 				    PEDIDO AS
 				    (
-				        SELECT LINHAPEDIDO."ItemCode", SUM(LINHAPEDIDO."Quantity") AS TOTAL_PEDIDO
+				        SELECT LINHAPEDIDO."ItemCode", SUM(LINHAPEDIDO."OpenQty") AS TOTAL_PEDIDO
 				        FROM ORDR PEDIDO
 				        INNER JOIN RDR1 LINHAPEDIDO ON PEDIDO."DocEntry" = LINHAPEDIDO."DocEntry"
 				        INNER JOIN CONTRATO ON CONTRATO."DocEntry" = PEDIDO."U_venda_futura" AND LINHAPEDIDO."ItemCode" = CONTRATO."U_itemCode"
-				        WHERE "DocStatus" = 'O'
+				        WHERE PEDIDO."DocStatus" = 'O' AND PEDIDO."CANCELED" = 'N' AND LINHAPEDIDO."LineStatus" = 'O'
 				        GROUP BY LINHAPEDIDO."ItemCode"
 				    ),
 				    NOTA AS
@@ -416,6 +472,54 @@ IF :object_type = '13' AND :transaction_type IN ('A') THEN
 	END IF;
 END IF;
 
+-- Adiantamento abatido na própria nota de entrega ---------------------------------------------
+-- A entrega de venda futura sai sem pagamento: o adiantamento é usado depois, na nota de apropriação
+-- (INV9 na nota que aponta para a entrega em "U_TX_DocEntryRef", sempre com "U_entrega_vf" = '0').
+-- Entrega que abate o adiantamento nela mesma (INV9 na própria nota) nasce fechada no SAP: não gera
+-- apropriação e o Service Layer recusa a devolução dela pelo portal.
+-- Casos reais, todos lançados no cliente SAP: contratos 318, 353, 656, 693, 727 e 745.
+--
+-- Vale para qualquer adiantamento, não só o marcado com o contrato: no 353 (NF 70021) o adiantamento
+-- não tinha "U_venda_futura". Exceção: o PIX pago do próprio pedido faturado, que a
+-- SBO_SP_VALIDACAO_FINANCEIRA obriga a abater - sem ela as duas regras barrariam a nota. O pedido é achado
+-- como lá: pela linha da nota ou pela linha da entrega (DLN1) em que a nota se baseia.
+-- Só na inclusão: o abatimento não muda depois, e na atualização travaria as notas que já existem.
+-- Documento de cancelamento ('C') fica de fora, para essas notas poderem ser canceladas.
+IF :object_type = '13' AND :transaction_type = 'A' THEN
+	DECLARE entregaComAdiantamento int = 0;
+
+	SELECT COUNT(*) INTO entregaComAdiantamento
+	FROM
+		"OINV" NOTA
+		INNER JOIN "INV9" APROP ON APROP."DocEntry" = NOTA."DocEntry"
+		LEFT JOIN "ODPI" ADT    ON ADT."DocEntry"   = APROP."BaseAbs"
+	WHERE
+		NOTA."DocEntry" = :list_of_cols_val_tab_del
+		AND NOTA."CANCELED" = 'N'
+		AND IFNULL(TRIM(NOTA."U_venda_futura"), '') <> ''
+		AND IFNULL(NOTA."U_entrega_vf", '0') = '1'                                  -- é a nota de entrega/retirada
+		AND NOT EXISTS (
+			SELECT 1
+			FROM "INV1" LINHA
+			LEFT JOIN "DLN1" LINHA_ENTREGA
+				ON LINHA."BaseType" = 15
+				AND LINHA_ENTREGA."DocEntry" = LINHA."BaseEntry"
+				AND LINHA_ENTREGA."LineNum" = LINHA."BaseLine"
+			WHERE
+				LINHA."DocEntry" = NOTA."DocEntry"
+				AND ADT."U_TX_DocTypeRef" = 17                                      -- PIX do pedido desta nota
+				AND (
+					(LINHA."BaseType" = 17 AND LINHA."BaseEntry" = ADT."U_TX_DocEntryRef")
+					OR (LINHA_ENTREGA."BaseType" = 17 AND LINHA_ENTREGA."BaseEntry" = ADT."U_TX_DocEntryRef")
+				)
+		);
+
+	IF :entregaComAdiantamento > 0 THEN
+		error := 7;
+		error_message := 'Adiantamento não pode ser usado diretamente pelos documentos';
+	END IF;
+END IF;
+
 -- Cobrança em entrega de venda futura ---------------------------------------------------------
 -- A cobrança da venda futura já foi emitida nos boletos dos adiantamentos do contrato. A nota de
 -- entrega da retirada não pode sair com forma de pagamento ligada a carteira do BankPlus, senão
@@ -447,7 +551,10 @@ END IF;
 -- deixou de exigir na retirada), mas a nota não: a entrega é paga pelos adiantamentos do contrato,
 -- e faturar sem eles entrega a mercadoria sem cobrança nenhuma - a nota de entrega também não pode
 -- ter boleto próprio (ver "Cobrança em entrega de venda futura").
--- Boleto = adiantamento (ODPI) do contrato não cancelado; pago ou não, basta existir. Documento de
+-- Boleto = adiantamento (ODPI) do contrato que vale: não cancelado e sem devolução (ORIN base 203)
+-- não cancelada; pago ou não, basta existir. ODPI devolvido e ainda vinculado ao contrato (caso do
+-- nº 6854 do contrato 658) não conta - é a mesma definição de "boleto que vale" do emitir-boletos
+-- e da troca no sap-rovema e da regra de inadimplência (SBO_SP_VALIDACAO_FINANCEIRA). Documento de
 -- cancelamento ('C') fica de fora, para a nota poder ser cancelada.
 IF :object_type = '13' AND :transaction_type = 'A' THEN
 	DECLARE contratoSemBoleto nvarchar(50) = '';
@@ -469,6 +576,15 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 			WHERE
 				IFNULL(TRIM(ADT."U_venda_futura"), '') = IFNULL(TRIM(NOTA."U_venda_futura"), '')
 				AND ADT."CANCELED" = 'N'
+				AND NOT EXISTS (
+					SELECT 1
+					FROM "RIN1" DEVL
+						INNER JOIN "ORIN" DEV ON DEV."DocEntry" = DEVL."DocEntry"
+					WHERE
+						DEVL."BaseEntry" = ADT."DocEntry"
+						AND DEVL."BaseType" = 203
+						AND DEV."CANCELED" = 'N'
+				)
 		);
 
 	IF IFNULL(contratoSemBoleto, '') <> '' THEN
@@ -522,7 +638,11 @@ IF :object_type = '30' AND :transaction_type = 'A' THEN
 END IF;
 -- Apropriação de adiantamento acima do valor da entrega -----------------------------------------
 -- A apropriação (nota com INV9 que aponta para a entrega em "U_TX_DocEntryRef") é uma por entrega e
--- nunca passa do total da nota - a baixa com spread apropria a menos, nunca a mais. O
+-- nunca passa do total da nota menos as devoluções, nem por centavos: o que sobra do adiantamento é
+-- crédito do cliente e fica no adiantamento dele, não vira ganho. A menos pode (baixa com spread, a
+-- diferença vai para perda), por isso só o excesso é barrado. Sem tolerância: o app saca exatamente o
+-- saldo líquido. Em produção, 39 entregas já têm apropriação ativa acima dele, a maioria devolvida por
+-- inteiro (conferido em 2026-12-23): elas ficam como estão, só uma nova apropriação é recusada. O
 -- ConciliacaoVendaFuturaSchedule do sap-rovema apropriava uma vez para cada VFET da mesma nota,
 -- então reclassificação duplicada (duas instâncias rodando o schedule ao mesmo tempo) virava
 -- adiantamento do cliente consumido em dobro.
@@ -534,7 +654,9 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 	DECLARE notaEntrega    int    = NULL;
 	DECLARE totalEntrega   number = 0;
 	DECLARE totalApropriado number = 0;
-	DECLARE entregaInvalida int = 0;
+	DECLARE totalDevolvido number = 0;
+	DECLARE devolucoesAmbiguas int = 0;
+	DECLARE entregaCancelada int = 0;
 
 	SELECT
 		MAX(ENTREGA."DocEntry"),
@@ -551,14 +673,33 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 		AND EXISTS (SELECT 1 FROM "INV9" WHERE "INV9"."DocEntry" = NOVA."DocEntry");
 
 	IF :notaEntrega IS NOT NULL THEN
-		SELECT COUNT(*) INTO entregaInvalida
+		SELECT COUNT(*) INTO entregaCancelada
 		FROM "OINV" ENTREGA
 		WHERE ENTREGA."DocEntry" = :notaEntrega
-		  AND (COALESCE(ENTREGA."CANCELED", '') <> 'N'
-		       OR EXISTS (SELECT 1 FROM "ORIN" DEV
-		                  INNER JOIN "RIN1" LINHA ON LINHA."DocEntry" = DEV."DocEntry"
-		                  WHERE DEV."CANCELED" = 'N' AND LINHA."BaseType" = 13
-		                    AND LINHA."BaseEntry" = :notaEntrega));
+		  AND COALESCE(ENTREGA."CANCELED", '') <> 'N';
+
+		-- DocTotal inclui impostos e frete. Quando uma ORIN cobre mais de uma nota (ou tem
+		-- linhas sem base), nao ha rateio seguro do total por entrega: recusa para analise.
+		SELECT COUNT(*) INTO devolucoesAmbiguas
+		FROM "ORIN" DEV
+		WHERE DEV."CANCELED" = 'N'
+		  AND (EXISTS (SELECT 1 FROM "RIN1" L WHERE L."DocEntry" = DEV."DocEntry"
+		               AND L."BaseType" = 13 AND L."BaseEntry" = :notaEntrega)
+		       OR EXISTS (SELECT 1 FROM "RIN21" R WHERE R."DocEntry" = DEV."DocEntry"
+		                  AND R."RefObjType" = 13 AND R."RefDocEntr" = :notaEntrega))
+		  AND (NOT EXISTS (SELECT 1 FROM "RIN1" L WHERE L."DocEntry" = DEV."DocEntry")
+		       OR EXISTS (SELECT 1 FROM "RIN1" L WHERE L."DocEntry" = DEV."DocEntry"
+		                  AND (COALESCE(L."BaseType", -1) <> 13 OR COALESCE(L."BaseEntry", -1) <> :notaEntrega))
+		       OR EXISTS (SELECT 1 FROM "RIN21" R WHERE R."DocEntry" = DEV."DocEntry"
+		                  AND R."RefObjType" = 13 AND R."RefDocEntr" <> :notaEntrega));
+
+		SELECT COALESCE(SUM(DEV."DocTotal"), 0) INTO totalDevolvido
+		FROM "ORIN" DEV
+		WHERE DEV."CANCELED" = 'N'
+		  AND (EXISTS (SELECT 1 FROM "RIN1" L WHERE L."DocEntry" = DEV."DocEntry"
+		               AND L."BaseType" = 13 AND L."BaseEntry" = :notaEntrega)
+		       OR EXISTS (SELECT 1 FROM "RIN21" R WHERE R."DocEntry" = DEV."DocEntry"
+		                  AND R."RefObjType" = 13 AND R."RefDocEntr" = :notaEntrega));
 
 		SELECT
 			COALESCE(SUM(APROP."DrawnSum"), 0)
@@ -571,14 +712,90 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 			APROPRIACAO."U_TX_DocEntryRef" = :notaEntrega
 			AND APROPRIACAO."CANCELED" = 'N';
 
-		IF :entregaInvalida > 0 THEN
+		IF :entregaCancelada > 0 THEN
 			error := 7;
-			error_message := 'Entrega de venda futura cancelada ou devolvida não pode ser apropriada.';
-		ELSEIF :totalApropriado > :totalEntrega + 0.01 THEN
+			error_message := 'Entrega de venda futura cancelada não pode ser apropriada.';
+		ELSEIF :devolucoesAmbiguas > 0 THEN
+			error := 7;
+			error_message := 'Devolução com múltiplas bases ou linhas sem base: confira antes de apropriar.';
+		ELSEIF :totalApropriado > 0 AND :totalApropriado > :totalEntrega - :totalDevolvido THEN
 			error := 7;
 			error_message := 'A entrega de venda futura já foi apropriada. Apropriado ' || :totalApropriado ||
-				' para nota de ' || :totalEntrega || '.';
+				' para saldo líquido de ' || (:totalEntrega - :totalDevolvido) || '.';
 		END IF;
+	END IF;
+END IF;
+
+-- Nota única na devolução de venda futura -----------------------------------------------------
+-- O estorno usa o total da devolução para uma nota. A mesma nota pode constar na base e na referência.
+IF :object_type = '14' AND :transaction_type IN ('A','U') AND IFNULL(:error, 0) = 0 THEN
+	IF EXISTS (
+		SELECT 1
+		FROM "ORIN" DEV
+		CROSS JOIN (
+			SELECT COUNT(NOTAS."DocEntry") AS "Quantidade",
+				MAX(CASE WHEN IFNULL(NF."U_venda_futura", 0) > 0 OR IFNULL(NF."U_entrega_vf", '0') = '1' THEN 1 ELSE 0 END) AS "VendaFutura"
+			FROM (
+				SELECT "BaseEntry" AS "DocEntry" FROM "RIN1"
+				WHERE "DocEntry" = :list_of_cols_val_tab_del AND "BaseType" = 13
+				UNION
+				SELECT "RefDocEntr" FROM "RIN21"
+				WHERE "DocEntry" = :list_of_cols_val_tab_del AND "RefObjType" = 13
+			) NOTAS
+			LEFT JOIN "OINV" NF ON NF."DocEntry" = NOTAS."DocEntry"
+		) COBERTURA
+		WHERE DEV."DocEntry" = :list_of_cols_val_tab_del
+			AND DEV."CANCELED" = 'N'
+			AND (IFNULL(DEV."U_venda_futura", 0) > 0 OR COBERTURA."VendaFutura" = 1)
+			AND (
+				COBERTURA."Quantidade" > 1
+				OR (
+					EXISTS (
+						SELECT 1 FROM "RIN1" DL WHERE DL."DocEntry" = DEV."DocEntry"
+							AND DL."BaseType" = 13 AND DL."BaseEntry" IS NOT NULL
+					)
+					AND EXISTS (
+						SELECT 1 FROM "RIN1" DL WHERE DL."DocEntry" = DEV."DocEntry"
+							AND IFNULL(DL."BaseEntry", -1) = -1
+					)
+				)
+			)
+	) THEN
+		error := 7;
+		error_message := 'Devolução de contrato deve ter uma única nota, sem misturar linhas com e sem documento base.';
+	END IF;
+END IF;
+
+-- Atualização de nota de venda futura após a devolução -----------------------------------------
+-- Impede atualizar uma nota de venda futura que tem devolução ativa abrangendo outra nota.
+IF :object_type = '13' AND :transaction_type = 'U' AND IFNULL(:error, 0) = 0 THEN
+	IF EXISTS (
+		SELECT 1
+		FROM "OINV" NF
+		WHERE NF."DocEntry" = :list_of_cols_val_tab_del
+			AND (IFNULL(NF."U_venda_futura", 0) > 0 OR IFNULL(NF."U_entrega_vf", '0') = '1')
+			AND EXISTS (
+				SELECT 1 FROM "ORIN" DEV
+				WHERE DEV."CANCELED" = 'N'
+					AND DEV."DocEntry" IN (
+						SELECT "DocEntry" FROM "RIN1" WHERE "BaseType" = 13 AND "BaseEntry" = :list_of_cols_val_tab_del
+						UNION ALL
+						SELECT "DocEntry" FROM "RIN21" WHERE "RefObjType" = 13 AND "RefDocEntr" = :list_of_cols_val_tab_del
+					)
+					AND (
+						EXISTS (
+							SELECT 1 FROM "RIN1" DL WHERE DL."DocEntry" = DEV."DocEntry"
+								AND DL."BaseType" = 13 AND DL."BaseEntry" <> :list_of_cols_val_tab_del
+						)
+						OR EXISTS (
+							SELECT 1 FROM "RIN21" REF WHERE REF."DocEntry" = DEV."DocEntry"
+								AND REF."RefObjType" = 13 AND REF."RefDocEntr" <> :list_of_cols_val_tab_del
+						)
+					)
+			)
+	) THEN
+		error := 7;
+		error_message := 'Esta nota faz parte de uma devolução com mais de uma nota. Faça uma devolução para cada nota.';
 	END IF;
 END IF;
 

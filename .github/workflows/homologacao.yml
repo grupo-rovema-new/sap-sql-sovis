@@ -8,7 +8,21 @@ permissions:
   contents: write
 
 jobs:
+  validar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3.5.2
+        with:
+          fetch-depth: 0
+      - name: So publica o que esta na master
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/master
+      - name: Validar arquivos e testes
+        run: |
+          python3 execut.py --validar
+          python3 -m unittest discover -s tests
+
   homologacao:
+    needs: validar
     runs-on: self-hosted
     container:
       image: python:3.12.3
@@ -20,6 +34,7 @@ jobs:
         DATABASENAME: ${{secrets.DATABASENAME}}
         INSTANCENUMBER: ${{secrets.INSTANCENUMBER}}
         CURRENTSCHEMA: ${{secrets.CURRENTSCHEMA}}
+        TRAVA_OTP_SECRET: ${{secrets.TRAVA_OTP_SECRET_HOMOLOGACAO}}
     steps:
       - uses: actions/checkout@v3.5.2
       - name: dependencias

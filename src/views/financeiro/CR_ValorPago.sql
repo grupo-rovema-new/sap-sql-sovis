@@ -1,4 +1,4 @@
-CREATE VIEW CR_VALORPAGO AS
+CREATE OR REPLACE VIEW CR_VALORPAGO AS
 ((SELECT
     'Nota Fiscal de Saída' AS "Tipo",
     T0."DocEntry" AS "EntryNota",

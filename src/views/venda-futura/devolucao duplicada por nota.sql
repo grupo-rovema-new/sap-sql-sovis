@@ -1,26 +1,29 @@
 -- Devolucao duplicada por nota - Venda Futura
 --
 -- Objetivo: achar as notas de entrega de venda futura que receberam MAIS DE UMA
--- devolucao (ORIN). Ja apareceu um caso de nota devolvida duas vezes; esta
--- consulta varre a base para saber se existem outros.
+-- devolucao (ORIN), ou UMA devolucao que gerou MAIS DE UM adiantamento. Ja apareceu um
+-- caso de nota devolvida duas vezes, e esta consulta varre a base para saber se existem
+-- outros.
 --
--- Por que isso vira problema financeiro:
---   ReclassificacaoEntregaVendaFuturaSchedule.estorno() (sap-service) itera por
---   DEVOLUCAO, nao por nota: para cada ORIN com U_venda_futura preenchido e
---   U_conciliar_automatico = 1 ele lanca o VFDV e, se a entrega ja tinha
---   apropriacao de adiantamento, cria um NOVO adiantamento de devolucao
---   (ODPI com U_TX_DocEntryRef = DocEntry da devolucao - ver
---   EstornoReclassificacaoVendaFuturaService.estornar).
---   A idempotencia e por devolucao (U_TX_DocEntryRef), nao por nota: duas
---   devolucoes da MESMA nota geram DOIS creditos no contrato e o cliente fica
---   com saldo a mais. O fluxo /vincular-devolucao do controller barra esse
---   cenario ("provavel cancelamento em duplicidade"); o schedule nao barra.
+-- Duas devolucoes da mesma nota NAO sao erro por si so: a nota pode ser devolvida em
+-- partes, e cada parte de uma entrega ja apropriada gera o seu proprio adiantamento de
+-- devolucao (ODPI com U_TX_DocEntryRef = DocEntry da devolucao, ver
+-- EstornoReclassificacaoVendaFuturaService.estornar no sap-rovema).
+-- O problema financeiro existe quando:
+--   - a soma devolvida passa da nota, em valor ou em quantidade: o cliente fica com credito
+--     de mercadoria que nao devolveu
+--   - UMA devolucao gerou mais de um adiantamento: o certo e um por devolucao.
 --
 -- Como ler o resultado:
---   "QtdDevolucoes"         > 1   -> a nota tem mais de uma devolucao
---   "ExcedenteValor"        > 0   -> devolveu acima do valor da nota (duplicidade certa)
---   "QtdAdiantamentosDev"   > 1   -> credito em dobro no contrato (o dano financeiro)
---   "Diagnostico"                 -> classificacao pronta das duas situacoes acima
+--   "QtdDevolucoes"         > 1    -> a nota tem mais de uma devolucao (parcial e normal).
+--                                     Com 1, a nota so aparece por "MaxAdtPorDevolucao"
+--   "ExcedenteValor"        > 0,10 -> devolveu acima do valor da nota. Ate R$ 0,10 e
+--                                     arredondamento, a mesma tolerancia do sap-rovema
+--                                     (CentavosDevolucao)
+--   "ExcedenteQtd"          > 0    -> devolveu mais unidades do que alguma linha faturou
+--   "MaxAdtPorDevolucao"    > 1    -> a mesma devolucao gerou credito mais de uma vez
+--   "Diagnostico"                  -> DUPLICIDADE em qualquer um dos tres casos acima, senao
+--                                     CONFERIR
 --
 -- Filtros e ressalvas:
 --   - o vinculo nota x devolucao sai das linhas RIN1 (BaseType = 13 = OINV), ou
@@ -31,13 +34,13 @@
 --   - linhas com Usage = 79 (venda-futura.utilizacao.baixa) e o item FIN0000002
 --     (venda-futura.adiantamento-item) tambem ficam fora, mesma razao.
 --   - documentos cancelados ('Y' e 'C') ficam fora dos dois lados.
---   - "ValorDevolvido" soma o DocTotal do cabecalho da devolucao. Se uma mesma
---     devolucao tiver linhas de duas notas diferentes, o total dela conta nas
---     duas - nesse caso compare por "ValorLinhasDevolvido", que e por linha.
+--   - "ValorDevolvido" soma o DocTotal das devolucoes. Se uma devolucao tiver linhas de
+--     mais de uma nota, entra so a parte desta nota, na proporcao do valor das linhas.
 
 
 -- =====================================================================
--- 1) NOTAS DE VENDA FUTURA COM MAIS DE UMA DEVOLUCAO
+-- 1) NOTAS DE VENDA FUTURA COM MAIS DE UMA DEVOLUCAO, OU COM MAIS DE UM ADIANTAMENTO
+--    PARA A MESMA DEVOLUCAO
 -- =====================================================================
 
 WITH adt_dev AS (
@@ -71,6 +74,28 @@ dev_linha AS (
     GROUP BY l."BaseEntry", r."DocEntry"
 ),
 
+qtd_excedente AS (
+    -- unidades devolvidas alem do faturado, linha a linha da nota
+    SELECT x."NotaEntry", SUM(x."Excedente")            AS "ExcedenteQtd"
+    FROM (
+        SELECT
+            i."DocEntry"                                AS "NotaEntry",
+            i."LineNum",
+            CASE WHEN SUM(l."Quantity") > MAX(i."Quantity")
+                 THEN SUM(l."Quantity") - MAX(i."Quantity") ELSE 0 END AS "Excedente"
+        FROM ORIN r
+        INNER JOIN RIN1 l ON l."DocEntry" = r."DocEntry"
+        INNER JOIN INV1 i ON i."DocEntry" = l."BaseEntry" AND i."LineNum" = l."BaseLine"
+        WHERE r."CANCELED" = 'N'
+          AND IFNULL(r."SeqCode", 0) <> 1
+          AND l."BaseType" = 13
+          AND IFNULL(TO_NVARCHAR(l."Usage"), '') <> '79'
+          AND IFNULL(l."ItemCode", '') <> 'FIN0000002'
+        GROUP BY i."DocEntry", i."LineNum"
+    ) x
+    GROUP BY x."NotaEntry"
+),
+
 dev AS (
     SELECT
         dl."NotaEntry",
@@ -82,7 +107,9 @@ dev AS (
              THEN TO_NVARCHAR(r."Serial")
              ELSE TO_NVARCHAR(r."DocNum") END           AS "DevNF",
         r."DocDate"                                     AS "DevData",
-        r."DocTotal"                                    AS "DevTotal",
+        COALESCE(r."DocTotal" * dl."ValorLinhas"
+            / NULLIF((SELECT SUM(t."LineTotal") FROM RIN1 t WHERE t."DocEntry" = r."DocEntry"), 0),
+            r."DocTotal")                               AS "DevTotal",
         IFNULL(ad."QtdAdt", 0)                          AS "QtdAdt",
         IFNULL(ad."ValorAdt", 0)                        AS "ValorAdt"
     FROM dev_linha dl
@@ -97,6 +124,7 @@ nota_dev AS (
         SUM(d."DevTotal")                               AS "ValorDevolvido",
         SUM(d."ValorLinhas")                            AS "ValorLinhasDevolvido",
         SUM(d."QtdAdt")                                 AS "QtdAdiantamentosDev",
+        MAX(d."QtdAdt")                                 AS "MaxAdtPorDevolucao",
         SUM(d."ValorAdt")                               AS "ValorAdiantamentosDev",
         MIN(d."DevData")                                AS "PrimeiraDevolucao",
         MAX(d."DevData")                                AS "UltimaDevolucao",
@@ -106,7 +134,7 @@ nota_dev AS (
             '  |  ' ORDER BY d."DevData", d."DevDocNum")  AS "Devolucoes"
     FROM dev d
     GROUP BY d."NotaEntry"
-    HAVING COUNT(*) > 1
+    HAVING COUNT(*) > 1 OR MAX(d."QtdAdt") > 1
 )
 
 SELECT
@@ -129,8 +157,10 @@ SELECT
     ROUND(nd."ValorDevolvido", 2)                       AS "ValorDevolvido",
     ROUND(nd."ValorLinhasDevolvido", 2)                 AS "ValorLinhasDevolvido",
     ROUND(nd."ValorDevolvido" - n."DocTotal", 2)        AS "ExcedenteValor",
+    IFNULL(q."ExcedenteQtd", 0)                         AS "ExcedenteQtd",
 
     nd."QtdAdiantamentosDev",
+    nd."MaxAdtPorDevolucao",
     ROUND(nd."ValorAdiantamentosDev", 2)                AS "ValorAdiantamentosDev",
 
     nd."PrimeiraDevolucao",
@@ -138,14 +168,17 @@ SELECT
     nd."Devolucoes",
 
     CASE
-        WHEN nd."ValorDevolvido" - n."DocTotal" > 0.02
+        WHEN ROUND(nd."ValorDevolvido" - n."DocTotal", 2) > 0.10
             THEN 'DUPLICIDADE - devolvido acima do valor da nota'
-        WHEN nd."QtdAdiantamentosDev" > 1
-            THEN 'DUPLICIDADE - mais de um adiantamento de devolucao (credito em dobro)'
+        WHEN IFNULL(q."ExcedenteQtd", 0) > 0
+            THEN 'DUPLICIDADE - devolvido acima da quantidade da nota'
+        WHEN nd."MaxAdtPorDevolucao" > 1
+            THEN 'DUPLICIDADE - a mesma devolucao gerou mais de um adiantamento'
         ELSE 'CONFERIR - devolucoes parciais dentro do valor da nota'
     END                                                 AS "Diagnostico"
 
 FROM nota_dev nd
+LEFT  JOIN qtd_excedente q           ON q."NotaEntry" = nd."NotaEntry"
 INNER JOIN OINV n                    ON n."DocEntry" = nd."NotaEntry"
                                     AND n."CANCELED" = 'N'
 -- INNER JOIN restringe ao escopo de venda futura; troque por LEFT JOIN para ver
@@ -154,11 +187,7 @@ INNER JOIN "@AR_CONTRATO_FUTURO" vf  ON TO_NVARCHAR(vf."DocEntry") = n."U_venda_
 LEFT  JOIN OBPL f                    ON f."BPLId"   = n."BPLId"
 LEFT  JOIN OSLP v                    ON v."SlpCode" = n."SlpCode"
 ORDER BY
-    CASE
-        WHEN nd."ValorDevolvido" - n."DocTotal" > 0.02 THEN 1
-        WHEN nd."QtdAdiantamentosDev" > 1              THEN 2
-        ELSE 3
-    END,
+    "Diagnostico" DESC,
     nd."UltimaDevolucao" DESC,
     vf."DocEntry";
 
@@ -218,7 +247,7 @@ ORDER BY
 --    IFNULL(ad."QtdAdiantamentosDev", 0)                 AS "QtdAdiantamentosDev",
 --    ROUND(IFNULL(ad."ValorAdiantamentosDev", 0), 2)     AS "ValorAdiantamentosDev",
 --    CASE
---        WHEN d."ValorDevolvido" - IFNULL(e."ValorEntregue", 0) > 0.02
+--        WHEN d."ValorDevolvido" - IFNULL(e."ValorEntregue", 0) > 0.10
 --            THEN 'DUPLICIDADE - devolvido acima do total entregue'
 --        WHEN IFNULL(ad."QtdAdiantamentosDev", 0) > d."QtdDevolucoes"
 --            THEN 'DUPLICIDADE - mais adiantamentos de devolucao do que devolucoes'
@@ -229,7 +258,7 @@ ORDER BY
 --LEFT  JOIN entrega e                ON e."Contrato" = d."Contrato"
 --LEFT  JOIN adt_dev ad               ON TO_NVARCHAR(vf."DocEntry") = ad."Contrato"
 --LEFT  JOIN OBPL f                   ON f."BPLId"    = vf."U_filial"
---WHERE d."ValorDevolvido" - IFNULL(e."ValorEntregue", 0) > 0.02
+--WHERE d."ValorDevolvido" - IFNULL(e."ValorEntregue", 0) > 0.10
 --   OR IFNULL(ad."QtdAdiantamentosDev", 0) > d."QtdDevolucoes"
 --ORDER BY "ExcedenteValor" DESC, vf."DocEntry";
 

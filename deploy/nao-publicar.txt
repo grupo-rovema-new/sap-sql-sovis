@@ -1,0 +1,54 @@
+# Arquivos de src/ que a publicacao pula. Formato: caminho | motivo.
+# Comparar o texto com producao nao libera o arquivo. Mantenha os procedimentos e funcoes
+# retidos fora da publicacao automatica, mesmo quando a comparacao ja estiver concluida.
+# A instalacao manual prevista para o pacote de venda futura usa o roteiro de deploy.
+
+# Consultas para rodar a mao: nao criam objeto no banco
+src/Relatorio Contratos com problema faturamento.sql | consulta avulsa
+src/venda-futura.sql | consulta avulsa
+src/views/venda-futura/contratos entregues com erro no faturamento.sql | consulta avulsa
+src/views/venda-futura/devolucao duplicada por nota.sql | consulta avulsa
+src/views/venda-futura/divergencia de faturamento por entrega.sql | consulta avulsa
+
+# Producao tem uma versao mais nova, feita direto no SAP: publicar o arquivo perderia essa versao
+src/views/util/OBSSAIDA.sql | producao diferente: texto fiscal da nota
+src/views/util/OBSENTREGA.sql | producao diferente: texto fiscal da entrega
+src/views/sovis/tipopedido.sql | producao diferente: tipos ativos
+src/views/financeiro/CR_TITULOSDESDOBRADO.sql | producao diferente: coluna Tipo
+src/views/financeiro/NFS_NUMITENSNOTA.sql | producao diferente: coluna Tipo e contratos
+src/views/financeiro/NFS_VALORBRUTO.sql | producao diferente: contratos
+src/views/financeiro/NFS_FRETELINHA.sql | producao diferente: linhas de contrato
+src/views/financeiro/NFS_COMISSOESTITULOS.sql | producao diferente: comissao
+src/views/contabil/VW_Adiantamento_Cliente.sql | producao diferente: valor da devolucao
+
+# Nao foi possivel comparar com producao pelos dados
+src/views/util/FATURAQTDE.sql | nao comparado: contagem falha dos dois lados
+src/views/util/movestoque.sql | nao comparado: coluna Cancelado varia a cada leitura
+src/views/sovis/VA/ASSFORMAPAGTOCLIENTE_VA.sql | nao comparado: so a quantidade de linhas foi comparada
+src/views/financeiro/scoreSap.sql | nao comparado: depende de outro schema
+src/views/financeiro/ValidacaoParceiroNegocioSutenutri.sql | nao comparado: depende de outro schema
+src/views/sovis/endereco/endereco.sql | nao comparado: depende de funcao
+
+# Procedures e functions retidos da publicacao automatica, inclusive os ja comparados.
+src/functions/Get_Pedido_Venda_Permissao_Faturamento.sql | nao comparado: texto de producao pendente
+src/functions/removeAcento.sql | nao comparado: texto de producao pendente
+src/functions/removeAcentos.sql | nao comparado: texto de producao pendente
+src/functions/teolerancia_arredondamento_desonerado.sql | nao comparado: texto de producao pendente
+src/functions/fnValidaOtpBypass.sql | nao comparado: texto de producao pendente
+src/transactions/GetCommentDoc.sql | nao comparado: texto de producao pendente
+src/transactions/SBO_SP_BLOQUEIO_POR_UTILIZACAO.sql | comparado e igual a producao no B6: manter retido
+src/transactions/SBO_SP_POSTTRANSACTIONNOTICE.sql | producao diferente: perderia os codigos fiscais adicionais dos grupos de saida que marcam U_TX_RF_ICom como 9 ou 1
+src/transactions/SBO_SP_TransactionNotification.sql | producao diferente: perderia a chamada ativa ao procedimento que valida o contrato guarda-chuva
+src/transactions/SBO_SP_TransactionNotification_Ainos.sql | comparado e igual a producao no B6: manter retido
+src/transactions/SBO_SP_TransactionNotification_Katrid.sql | comparado e igual a producao no B6: manter retido
+src/transactions/SBO_SP_TransactionNotification_Liberali.sql | comparado e igual a producao no B6: manter retido
+src/transactions/SBO_SP_TransactionNotification_MOGNO.sql | comparado e igual a producao no B6: manter retido
+src/transactions/SBO_SP_TransactionNotification_Rovema.sql | comparado e igual a producao no B6: manter retido
+src/transactions/SBO_SP_VALIDACAO_BLOQUEIO_PERIODO_CONTABIL.sql | producao diferente: perderia a isencao das atualizacoes de documentos e a data, tabela e filial nas mensagens de bloqueio
+src/transactions/SBO_SP_VALIDACAO_DESPESA_ADICIONAL.sql | comparado e igual a producao no B6: manter retido
+src/transactions/SBO_SP_VALIDACAO_FINANCEIRA.sql | pacote de venda futura: instalacao manual conforme o roteiro de deploy
+src/transactions/SBO_SP_VALIDACAO_PRODUCAO.sql | comparado e igual a producao no B6: manter retido
+src/transactions/SBO_SP_VALIDACAO_VENDA.sql | pacote de venda futura: instalacao manual conforme o roteiro de deploy
+src/transactions/SBO_SP_VALIDACAO_VENDA_FUTURA.sql | pacote de venda futura: instalacao manual conforme o roteiro de deploy
+src/transactions/SBO_SP_Validacao_Duplicidade_Seq_Serial_Serie.sql | comparado e igual a producao no B6: manter retido
+src/transactions/TransNotificationValidate.sql | producao diferente: perderia a selecao da coluna de chave de acesso pela configuracao da entidade TripleOne
