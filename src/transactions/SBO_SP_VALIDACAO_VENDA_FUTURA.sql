@@ -766,20 +766,14 @@ IF :object_type = '14' AND :transaction_type IN ('A','U') AND IFNULL(:error, 0) 
 	END IF;
 END IF;
 
--- Vínculo da nota a contrato após a devolução --------------------------------------------------
--- O último registro de ADOC guarda o valor anterior. A regra só se aplica ao mudar para um contrato.
+-- Atualização de nota de venda futura após a devolução -----------------------------------------
+-- Impede atualizar uma nota de venda futura que tem devolução ativa abrangendo outra nota.
 IF :object_type = '13' AND :transaction_type = 'U' AND IFNULL(:error, 0) = 0 THEN
 	IF EXISTS (
 		SELECT 1
 		FROM "OINV" NF
-		INNER JOIN "ADOC" ANT ON ANT."DocEntry" = NF."DocEntry" AND ANT."ObjType" = '13'
 		WHERE NF."DocEntry" = :list_of_cols_val_tab_del
-			AND IFNULL(NF."U_venda_futura", 0) > 0
-			AND ANT."LogInstanc" = (
-				SELECT MAX("LogInstanc") FROM "ADOC"
-				WHERE "DocEntry" = :list_of_cols_val_tab_del AND "ObjType" = '13'
-			)
-			AND NF."U_venda_futura" <> IFNULL(ANT."U_venda_futura", 0)
+			AND (IFNULL(NF."U_venda_futura", 0) > 0 OR IFNULL(NF."U_entrega_vf", '0') = '1')
 			AND EXISTS (
 				SELECT 1 FROM "ORIN" DEV
 				WHERE DEV."CANCELED" = 'N'
@@ -801,7 +795,7 @@ IF :object_type = '13' AND :transaction_type = 'U' AND IFNULL(:error, 0) = 0 THE
 			)
 	) THEN
 		error := 7;
-		error_message := 'Esta nota faz parte de uma devolução com mais de uma nota. Faça uma devolução para cada nota antes de vincular o contrato.';
+		error_message := 'Esta nota faz parte de uma devolução com mais de uma nota. Faça uma devolução para cada nota.';
 	END IF;
 END IF;
 

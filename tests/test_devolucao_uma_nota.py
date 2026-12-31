@@ -21,7 +21,6 @@ class ReturnInvoiceTest(unittest.TestCase):
             CREATE TABLE RIN1 (DocEntry INTEGER, BaseType INTEGER, BaseEntry INTEGER);
             CREATE TABLE RIN21 (DocEntry INTEGER, RefObjType INTEGER, RefDocEntr INTEGER);
             CREATE TABLE OINV (DocEntry INTEGER PRIMARY KEY, U_venda_futura INTEGER, U_entrega_vf TEXT);
-            CREATE TABLE ADOC (DocEntry INTEGER, ObjType TEXT, LogInstanc INTEGER, U_venda_futura INTEGER);
             INSERT INTO OINV VALUES (100, NULL, NULL), (101, 0, '0');
         ''')
 
@@ -42,10 +41,6 @@ class ReturnInvoiceTest(unittest.TestCase):
         for event in events:
             with self.subTest(event=event):
                 self.assertEqual(expected, self.validate('14', event, entry)[0])
-
-    def change_invoice_contract(self, contract, previous=None, entry=100):
-        self.db.execute("INSERT INTO ADOC VALUES (?, '13', 1, ?)", (entry, previous))
-        self.db.execute('UPDATE OINV SET U_venda_futura = ? WHERE DocEntry = ?', (contract, entry))
 
     def test_two_contract_invoices(self):
         self.db.execute('UPDATE OINV SET U_venda_futura = 1')
@@ -104,41 +99,43 @@ class ReturnInvoiceTest(unittest.TestCase):
         self.add_return(lines=((-1, None),), references=((13, 100),), contract=1)
         self.assert_return_error(0, events='U')
 
-    def test_invoice_contract_assignment_with_an_active_multi_invoice_return(self):
+    def test_contract_invoice_update_with_an_active_multi_invoice_return(self):
+        self.db.execute('UPDATE OINV SET U_venda_futura = 1 WHERE DocEntry = 100')
         self.add_return(lines=((13, 101),), references=((13, 100),))
-        self.change_invoice_contract(1)
         self.assertEqual(7, self.validate('13', 'U', 100)[0])
         self.assertEqual(0, self.validate('13', 'A', 100)[0])
 
-    def test_invoice_contract_reassignment_with_an_active_multi_invoice_return(self):
+    def test_delivery_invoice_update_with_only_delivery_flag_and_an_active_multi_invoice_return(self):
+        self.db.execute("UPDATE OINV SET U_entrega_vf = '1' WHERE DocEntry = 100")
         self.add_return(lines=((13, 100),), references=((13, 101),))
-        self.change_invoice_contract(2, previous=1)
         self.assertEqual(7, self.validate('13', 'U', 100)[0])
 
-    def test_invoice_update_uses_latest_history_for_the_same_invoice(self):
+    def test_non_vf_invoice_update_with_an_active_multi_invoice_return(self):
         self.add_return(lines=((13, 100), (13, 101)))
-        self.change_invoice_contract(1)
-        self.db.executescript('''
-            INSERT INTO ADOC VALUES (100, '13', 2, 1), (100, '14', 3, NULL), (101, '13', 4, NULL);
-        ''')
-        self.assertEqual((0, 'Ok'), self.validate('13', 'U', 100))
+        for entry in (100, 101):
+            with self.subTest(entry=entry):
+                self.assertEqual((0, 'Ok'), self.validate('13', 'U', entry))
 
-    def test_invoice_update_without_setting_a_contract(self):
-        self.add_return(lines=((13, 100), (13, 101)))
-        self.change_invoice_contract(None, previous=1)
-        self.assertEqual((0, 'Ok'), self.validate('13', 'U', 100))
-
-    def test_invoice_contract_assignment_with_only_single_invoice_active_returns(self):
-        self.add_return(lines=((13, 100), (13, 100), (203, 101)), references=((13, 100), (14, 101)))
+    def test_vf_invoice_update_with_a_single_invoice_return(self):
+        self.db.execute('UPDATE OINV SET U_venda_futura = 1 WHERE DocEntry = 100')
+        self.add_return(lines=((13, 100), (13, 100), (203, 101)))
         self.add_return(lines=((13, 101),), entry=11)
-        self.add_return(lines=((13, 100), (13, 101)), canceled='Y', entry=12)
-        self.add_return(lines=((13, 100), (13, 101)), canceled='C', entry=13)
-        self.change_invoice_contract(1)
+        self.assertEqual((0, 'Ok'), self.validate('13', 'U', 100))
+
+    def test_vf_invoice_update_with_cancelled_multi_invoice_returns(self):
+        self.db.execute('UPDATE OINV SET U_venda_futura = 1 WHERE DocEntry = 100')
+        self.add_return(lines=((13, 100), (13, 101)), canceled='Y')
+        self.add_return(lines=((13, 100), (13, 101)), canceled='C', entry=11)
+        self.assertEqual((0, 'Ok'), self.validate('13', 'U', 100))
+
+    def test_vf_invoice_update_with_same_invoice_in_base_and_reference(self):
+        self.db.execute('UPDATE OINV SET U_venda_futura = 1 WHERE DocEntry = 100')
+        self.add_return(lines=((13, 100),), references=((13, 100), (14, 101)))
         self.assertEqual((0, 'Ok'), self.validate('13', 'U', 100))
 
     def test_earlier_error_keeps_its_code_and_message(self):
         self.add_return(lines=((13, 100), (13, 101)), contract=1)
-        self.change_invoice_contract(1)
+        self.db.execute('UPDATE OINV SET U_venda_futura = 1 WHERE DocEntry = 100')
         for object_type, event, entry in (('14', 'A', 10), ('14', 'U', 10), ('13', 'U', 100)):
             with self.subTest(object_type=object_type, event=event):
                 self.assertEqual((88, 'Erro anterior'), self.validate(object_type, event, entry, 88, 'Erro anterior'))
