@@ -726,4 +726,83 @@ IF :object_type = '13' AND :transaction_type = 'A' THEN
 	END IF;
 END IF;
 
+-- Nota única na devolução de venda futura -----------------------------------------------------
+-- O estorno usa o total da devolução para uma nota. A mesma nota pode constar na base e na referência.
+IF :object_type = '14' AND :transaction_type IN ('A','U') AND IFNULL(:error, 0) = 0 THEN
+	IF EXISTS (
+		SELECT 1
+		FROM "ORIN" DEV
+		CROSS JOIN (
+			SELECT COUNT(NOTAS."DocEntry") AS "Quantidade",
+				MAX(CASE WHEN IFNULL(NF."U_venda_futura", 0) > 0 OR IFNULL(NF."U_entrega_vf", '0') = '1' THEN 1 ELSE 0 END) AS "VendaFutura"
+			FROM (
+				SELECT "BaseEntry" AS "DocEntry" FROM "RIN1"
+				WHERE "DocEntry" = :list_of_cols_val_tab_del AND "BaseType" = 13
+				UNION
+				SELECT "RefDocEntr" FROM "RIN21"
+				WHERE "DocEntry" = :list_of_cols_val_tab_del AND "RefObjType" = 13
+			) NOTAS
+			LEFT JOIN "OINV" NF ON NF."DocEntry" = NOTAS."DocEntry"
+		) COBERTURA
+		WHERE DEV."DocEntry" = :list_of_cols_val_tab_del
+			AND DEV."CANCELED" = 'N'
+			AND (IFNULL(DEV."U_venda_futura", 0) > 0 OR COBERTURA."VendaFutura" = 1)
+			AND (
+				COBERTURA."Quantidade" > 1
+				OR (
+					EXISTS (
+						SELECT 1 FROM "RIN1" DL WHERE DL."DocEntry" = DEV."DocEntry"
+							AND DL."BaseType" = 13 AND DL."BaseEntry" IS NOT NULL
+					)
+					AND EXISTS (
+						SELECT 1 FROM "RIN1" DL WHERE DL."DocEntry" = DEV."DocEntry"
+							AND IFNULL(DL."BaseEntry", -1) = -1
+					)
+				)
+			)
+	) THEN
+		error := 7;
+		error_message := 'Devolução de contrato deve ter uma única nota, sem misturar linhas com e sem documento base.';
+	END IF;
+END IF;
+
+-- Vínculo da nota a contrato após a devolução --------------------------------------------------
+-- O último registro de ADOC guarda o valor anterior. A regra só se aplica ao mudar para um contrato.
+IF :object_type = '13' AND :transaction_type = 'U' AND IFNULL(:error, 0) = 0 THEN
+	IF EXISTS (
+		SELECT 1
+		FROM "OINV" NF
+		INNER JOIN "ADOC" ANT ON ANT."DocEntry" = NF."DocEntry" AND ANT."ObjType" = '13'
+		WHERE NF."DocEntry" = :list_of_cols_val_tab_del
+			AND IFNULL(NF."U_venda_futura", 0) > 0
+			AND ANT."LogInstanc" = (
+				SELECT MAX("LogInstanc") FROM "ADOC"
+				WHERE "DocEntry" = :list_of_cols_val_tab_del AND "ObjType" = '13'
+			)
+			AND NF."U_venda_futura" <> IFNULL(ANT."U_venda_futura", 0)
+			AND EXISTS (
+				SELECT 1 FROM "ORIN" DEV
+				WHERE DEV."CANCELED" = 'N'
+					AND DEV."DocEntry" IN (
+						SELECT "DocEntry" FROM "RIN1" WHERE "BaseType" = 13 AND "BaseEntry" = :list_of_cols_val_tab_del
+						UNION ALL
+						SELECT "DocEntry" FROM "RIN21" WHERE "RefObjType" = 13 AND "RefDocEntr" = :list_of_cols_val_tab_del
+					)
+					AND (
+						EXISTS (
+							SELECT 1 FROM "RIN1" DL WHERE DL."DocEntry" = DEV."DocEntry"
+								AND DL."BaseType" = 13 AND DL."BaseEntry" <> :list_of_cols_val_tab_del
+						)
+						OR EXISTS (
+							SELECT 1 FROM "RIN21" REF WHERE REF."DocEntry" = DEV."DocEntry"
+								AND REF."RefObjType" = 13 AND REF."RefDocEntr" <> :list_of_cols_val_tab_del
+						)
+					)
+			)
+	) THEN
+		error := 7;
+		error_message := 'Esta nota faz parte de uma devolução com mais de uma nota. Faça uma devolução para cada nota antes de vincular o contrato.';
+	END IF;
+END IF;
+
 END;
