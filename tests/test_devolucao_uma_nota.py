@@ -66,6 +66,7 @@ class ReturnInvoiceTest(unittest.TestCase):
         self.db.execute('UPDATE OINV SET U_venda_futura = 1 WHERE DocEntry = 100')
         self.add_return(lines=((13, 100), (13, 100)))
         self.assert_return_error(0)
+        self.assertEqual((0, 'Ok'), self.validate('13', 'U', 100))
 
     def test_two_non_vf_invoices(self):
         self.add_return(lines=((13, 100), (13, 101)), references=((13, 100),), contract=0)
@@ -87,8 +88,10 @@ class ReturnInvoiceTest(unittest.TestCase):
     def test_mixed_based_and_unbased_lines_without_a_reference(self):
         self.add_return(lines=((13, 100), (-1, None)))
         self.assert_return_error(0)
+        self.assertEqual((0, 'Ok'), self.validate('13', 'U', 100))
         self.db.execute('UPDATE OINV SET U_venda_futura = 1 WHERE DocEntry = 100')
         self.assert_return_error(7)
+        self.assertEqual(7, self.validate('13', 'U', 100)[0])
 
     def test_mixed_based_and_unbased_lines_with_a_matching_reference(self):
         self.add_return(lines=((13, 100), (-1, -1)), references=((13, 100),), contract=1)
@@ -126,6 +129,12 @@ class ReturnInvoiceTest(unittest.TestCase):
         self.db.execute('UPDATE OINV SET U_venda_futura = 1 WHERE DocEntry = 100')
         self.add_return(lines=((13, 100), (13, 101)), canceled='Y')
         self.add_return(lines=((13, 100), (13, 101)), canceled='C', entry=11)
+        self.assertEqual((0, 'Ok'), self.validate('13', 'U', 100))
+
+    def test_vf_invoice_update_with_cancelled_mixed_returns(self):
+        self.db.execute('UPDATE OINV SET U_venda_futura = 1 WHERE DocEntry = 100')
+        self.add_return(lines=((13, 100), (-1, None)), canceled='Y')
+        self.add_return(lines=((13, 100), (-1, -1)), canceled='C', entry=11)
         self.assertEqual((0, 'Ok'), self.validate('13', 'U', 100))
 
     def test_vf_invoice_update_with_same_invoice_in_base_and_reference(self):

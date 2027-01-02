@@ -767,7 +767,7 @@ IF :object_type = '14' AND :transaction_type IN ('A','U') AND IFNULL(:error, 0) 
 END IF;
 
 -- Atualização de nota de venda futura após a devolução -----------------------------------------
--- Impede atualizar uma nota de venda futura que tem devolução ativa abrangendo outra nota.
+-- A devolução ativa não pode abranger outra nota nem misturar linhas com e sem documento base.
 IF :object_type = '13' AND :transaction_type = 'U' AND IFNULL(:error, 0) = 0 THEN
 	IF EXISTS (
 		SELECT 1
@@ -791,11 +791,21 @@ IF :object_type = '13' AND :transaction_type = 'U' AND IFNULL(:error, 0) = 0 THE
 							SELECT 1 FROM "RIN21" REF WHERE REF."DocEntry" = DEV."DocEntry"
 								AND REF."RefObjType" = 13 AND REF."RefDocEntr" <> :list_of_cols_val_tab_del
 						)
+						OR (
+							EXISTS (
+								SELECT 1 FROM "RIN1" DL WHERE DL."DocEntry" = DEV."DocEntry"
+									AND DL."BaseType" = 13 AND DL."BaseEntry" IS NOT NULL
+								)
+							AND EXISTS (
+								SELECT 1 FROM "RIN1" DL WHERE DL."DocEntry" = DEV."DocEntry"
+									AND IFNULL(DL."BaseEntry", -1) = -1
+							)
+						)
 					)
 			)
 	) THEN
 		error := 7;
-		error_message := 'Esta nota faz parte de uma devolução com mais de uma nota. Faça uma devolução para cada nota.';
+		error_message := 'A devolução vinculada a esta nota abrange mais de uma nota ou mistura linhas com e sem documento base.';
 	END IF;
 END IF;
 
